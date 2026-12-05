@@ -1,0 +1,26 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.cache/
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# PyInstaller build artifacts
+build/
+dist/
+
+# Runtime / generated photobooth media folders
+saved_strips/
+a4_history/
+temp_captures/
+uploaded_photos/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
