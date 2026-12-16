@@ -15,6 +15,7 @@ dist/
 
 # Runtime / generated photobooth media folders
 saved_strips/
+saved_5r/
 a4_history/
 temp_captures/
 uploaded_photos/

@@ -9,10 +9,12 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent
 
 from config.settings import (
-    AVAILABLE_FILTERS, AVAILABLE_FIT_MODES, DEFAULT_TEMPLATE_PATH,
-    SAVED_STRIPS_DIR, STRIP_WIDTH, STRIP_HEIGHT, TEMP_DIR
+    AVAILABLE_FILTERS, AVAILABLE_FIT_MODES, AVAILABLE_LAYOUTS,
+    LAYOUT_STRIP, LAYOUT_5R, DEFAULT_TEMPLATE_PATH, DEFAULT_5R_TEMPLATE_PATH,
+    SAVED_STRIPS_DIR, SAVED_5R_DIR, STRIP_WIDTH, STRIP_HEIGHT,
+    FIVE_R_WIDTH, FIVE_R_HEIGHT, TEMP_DIR
 )
-from core.strip_stitcher import build_photo_strip, batch_compile_folder
+from core.strip_stitcher import build_photo_strip, build_5r_layout, batch_compile_folder
 from core.image_processor import open_image_safely
 from ui.components.photo_slot_card import PhotoSlotCard
 from ui.components.photo_gallery import PhotoSourceGallery
@@ -29,6 +31,7 @@ class StripStudioView(QWidget):
     - Live Real-Time Canvas (right): Instant 817×1744 vertical preview.
     """
     stripCreated = pyqtSignal(str)   # Emits path of newly created strip
+    fiveRCreated = pyqtSignal(str)   # Emits path of newly created 5R photo
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -36,7 +39,9 @@ class StripStudioView(QWidget):
         
         self.photo_paths = [None, None, None]
         self.photo_rotations = [0, 0, 0]
-        self.custom_template_path = None
+        self.active_layout = LAYOUT_STRIP
+        self._custom_templates = {LAYOUT_STRIP: None, LAYOUT_5R: None}
+        self.custom_template_path = DEFAULT_TEMPLATE_PATH
         
         # Debounce timer for smooth live rendering
         self.render_timer = QTimer(self)
@@ -124,10 +129,21 @@ class StripStudioView(QWidget):
             self.slot_cards.append(card)
 
         # Customization Box
-        style_box = QGroupBox("Strip Customization & Branding")
+        style_box = QGroupBox("Layout Customization & Branding")
         style_layout = QVBoxLayout(style_box)
         style_layout.setContentsMargins(10, 14, 10, 10)
         style_layout.setSpacing(8)
+
+        # Row 0: Output Layout
+        layout_row = QHBoxLayout()
+        layout_lbl = QLabel("Layout Size:")
+        layout_lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: #94A3B8; min-width: 80px;")
+        self.layout_dropdown = QComboBox()
+        self.layout_dropdown.addItems(AVAILABLE_LAYOUTS)
+        self.layout_dropdown.currentTextChanged.connect(self.on_layout_changed)
+        layout_row.addWidget(layout_lbl)
+        layout_row.addWidget(self.layout_dropdown, stretch=1)
+        style_layout.addLayout(layout_row)
 
         # Row 1: Fit Mode
         fit_row = QHBoxLayout()
@@ -156,9 +172,7 @@ class StripStudioView(QWidget):
         template_lbl = QLabel("Overlay Frame:")
         template_lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: #94A3B8; min-width: 80px;")
         self.template_dropdown = QComboBox()
-        self.template_dropdown.addItem("Default (assets/template.png)", DEFAULT_TEMPLATE_PATH)
-        self.template_dropdown.addItem("Minimalist White (No Frame)", None)
-        self.template_dropdown.addItem("Browse Custom Template...", "browse")
+        self._populate_template_dropdown(LAYOUT_STRIP)
         self.template_dropdown.currentIndexChanged.connect(self.on_template_changed)
         template_row.addWidget(template_lbl)
         template_row.addWidget(self.template_dropdown, stretch=1)
@@ -294,18 +308,58 @@ class StripStudioView(QWidget):
             self.photo_rotations[slot_index] = (self.photo_rotations[slot_index] + 90) % 360
             self.schedule_render()
 
+    def _populate_template_dropdown(self, layout_mode: str):
+        self.template_dropdown.blockSignals(True)
+        self.template_dropdown.clear()
+        if layout_mode == LAYOUT_5R:
+            self.template_dropdown.addItem("Default (assets/template_5r.png)", DEFAULT_5R_TEMPLATE_PATH)
+        else:
+            self.template_dropdown.addItem("Default (assets/template.png)", DEFAULT_TEMPLATE_PATH)
+        self.template_dropdown.addItem("Minimalist White (No Frame)", "")
+
+        custom_path = self._custom_templates.get(layout_mode)
+        if custom_path and os.path.exists(custom_path):
+            self.template_dropdown.addItem(f"Custom ({os.path.basename(custom_path)})", custom_path)
+            self.template_dropdown.setCurrentIndex(2)
+        else:
+            self.template_dropdown.addItem("Browse Custom Template...", "browse")
+            self.template_dropdown.setCurrentIndex(0)
+        self.custom_template_path = self.template_dropdown.currentData()
+        self.template_dropdown.blockSignals(False)
+
+    def on_layout_changed(self, layout_mode: str):
+        self.active_layout = layout_mode
+        is_5r = (layout_mode == LAYOUT_5R)
+
+        slot_titles = (
+            ["SLOT 1 • TOP LARGE", "SLOT 2 • BOTTOM-LEFT", "SLOT 3 • BOTTOM-RIGHT"]
+            if is_5r else
+            ["SLOT 1 • TOP", "SLOT 2 • MIDDLE", "SLOT 3 • BOTTOM"]
+        )
+        for card, title in zip(self.slot_cards, slot_titles):
+            card.set_slot_title(title)
+
+        self._populate_template_dropdown(layout_mode)
+
+        self.footer_input.setEnabled(not is_5r)
+        self.footer_input.setPlaceholderText("Disabled on 5R (uses template artwork)" if is_5r else "Optional event title or date")
+        self.btn_save_strip.setText("💾 SAVE 5R PHOTO" if is_5r else "💾 SAVE STRIP")
+        self.schedule_render()
+
     def on_template_changed(self, index: int):
         selected_data = self.template_dropdown.currentData()
         if selected_data == "browse":
             file_path, _ = QFileDialog.getOpenFileName(
-                self, "Select Strip Overlay Template", "", "Images (*.png *.jpg *.jpeg)"
+                self, "Select Layout Background / Overlay Template", "", "Images (*.png *.jpg *.jpeg)"
             )
             if file_path:
                 self.custom_template_path = file_path
+                self._custom_templates[self.active_layout] = file_path
                 self.template_dropdown.setItemText(index, f"Custom ({os.path.basename(file_path)})")
                 self.template_dropdown.setItemData(index, file_path)
             else:
                 self.template_dropdown.setCurrentIndex(0)
+                self.custom_template_path = self.template_dropdown.currentData()
         else:
             self.custom_template_path = selected_data
         self.schedule_render()
@@ -336,20 +390,29 @@ class StripStudioView(QWidget):
             self.preview_canvas.clear()
             return
 
-        template = self.custom_template_path if self.custom_template_path is not None else DEFAULT_TEMPLATE_PATH
+        template = self.custom_template_path
         filter_name = self.filter_dropdown.currentText()
         fit_mode = self.fit_dropdown.currentText()
         footer_text = self.footer_input.text()
 
         try:
-            rendered_strip = build_photo_strip(
-                photo_sources=sources,
-                template_path=template,
-                filter_name=filter_name,
-                fit_mode=fit_mode,
-                footer_text=footer_text
-            )
-            self.preview_canvas.set_pil_image(rendered_strip, f"Live Render: {STRIP_WIDTH}×{STRIP_HEIGHT} px")
+            if self.active_layout == LAYOUT_5R:
+                rendered = build_5r_layout(
+                    photo_sources=sources,
+                    template_path=template,
+                    filter_name=filter_name,
+                    fit_mode=fit_mode,
+                )
+                self.preview_canvas.set_pil_image(rendered, f"Live Render: {FIVE_R_WIDTH}×{FIVE_R_HEIGHT} px (5R @ 300 DPI)")
+            else:
+                rendered_strip = build_photo_strip(
+                    photo_sources=sources,
+                    template_path=template,
+                    filter_name=filter_name,
+                    fit_mode=fit_mode,
+                    footer_text=footer_text
+                )
+                self.preview_canvas.set_pil_image(rendered_strip, f"Live Render: {STRIP_WIDTH}×{STRIP_HEIGHT} px")
         except Exception as e:
             print(f"[StripStudioView] Live render error: {e}")
 
@@ -362,31 +425,46 @@ class StripStudioView(QWidget):
         while len(valid_sources) < 3:
             valid_sources.append(valid_sources[-1])
 
-        os.makedirs(SAVED_STRIPS_DIR, exist_ok=True)
-        count = len(os.listdir(SAVED_STRIPS_DIR)) + 1
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"strip_studio_{timestamp}_{count}.png"
-
-        template = self.custom_template_path if self.custom_template_path is not None else DEFAULT_TEMPLATE_PATH
+        template = self.custom_template_path
         filter_name = self.filter_dropdown.currentText()
         fit_mode = self.fit_dropdown.currentText()
         footer_text = self.footer_input.text()
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
         try:
-            build_photo_strip(
-                photo_sources=valid_sources,
-                template_path=template,
-                filter_name=filter_name,
-                fit_mode=fit_mode,
-                footer_text=footer_text,
-                output_filename=filename,
-                output_dir=SAVED_STRIPS_DIR
-            )
-            saved_path = os.path.join(SAVED_STRIPS_DIR, filename)
-            self.stripCreated.emit(saved_path)
-            return saved_path
+            if self.active_layout == LAYOUT_5R:
+                os.makedirs(SAVED_5R_DIR, exist_ok=True)
+                count = len(os.listdir(SAVED_5R_DIR)) + 1
+                filename = f"5r_studio_{timestamp}_{count}.png"
+                build_5r_layout(
+                    photo_sources=valid_sources,
+                    template_path=template,
+                    filter_name=filter_name,
+                    fit_mode=fit_mode,
+                    output_filename=filename,
+                    output_dir=SAVED_5R_DIR
+                )
+                saved_path = os.path.join(SAVED_5R_DIR, filename)
+                self.fiveRCreated.emit(saved_path)
+                return saved_path
+            else:
+                os.makedirs(SAVED_STRIPS_DIR, exist_ok=True)
+                count = len(os.listdir(SAVED_STRIPS_DIR)) + 1
+                filename = f"strip_studio_{timestamp}_{count}.png"
+                build_photo_strip(
+                    photo_sources=valid_sources,
+                    template_path=template,
+                    filter_name=filter_name,
+                    fit_mode=fit_mode,
+                    footer_text=footer_text,
+                    output_filename=filename,
+                    output_dir=SAVED_STRIPS_DIR
+                )
+                saved_path = os.path.join(SAVED_STRIPS_DIR, filename)
+                self.stripCreated.emit(saved_path)
+                return saved_path
         except Exception as e:
-            QMessageBox.warning(self, "Save Error", f"Failed to save strip: {e}")
+            QMessageBox.warning(self, "Save Error", f"Failed to save output: {e}")
             return None
 
     # -------------------------------------------------------------

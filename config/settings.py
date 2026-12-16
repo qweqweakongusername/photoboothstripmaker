@@ -15,13 +15,15 @@ def resource_path(relative_path: str) -> str:
 APP_DIR = os.path.abspath(".")
 ASSETS_DIR = resource_path("assets")
 SAVED_STRIPS_DIR = os.path.join(APP_DIR, "saved_strips")
+SAVED_5R_DIR = os.path.join(APP_DIR, "saved_5r")
 A4_HISTORY_DIR = os.path.join(APP_DIR, "a4_history")
 TEMP_DIR = os.path.join(APP_DIR, "temp_captures")
 
 DEFAULT_TEMPLATE_PATH = os.path.join(ASSETS_DIR, "template.png")
+DEFAULT_5R_TEMPLATE_PATH = os.path.join(ASSETS_DIR, "template_5r.png")
 
 # Ensure all runtime folders exist
-for folder in [SAVED_STRIPS_DIR, A4_HISTORY_DIR, TEMP_DIR]:
+for folder in [SAVED_STRIPS_DIR, SAVED_5R_DIR, A4_HISTORY_DIR, TEMP_DIR]:
     os.makedirs(folder, exist_ok=True)
 
 # -------------------------------------------------------------
@@ -36,6 +38,27 @@ PHOTO_HEIGHT = 440
 # (817 - 660) // 2 = 78px horizontal padding for centered placement
 PHOTO_X_OFFSET = 78
 PHOTO_Y_POSITIONS = [60, 540, 1020]
+
+# -------------------------------------------------------------
+# 5R LANDSCAPE SPECIFICATIONS (2100 x 1500 @ 300 DPI, 7x5 in)
+# -------------------------------------------------------------
+FIVE_R_WIDTH = 2100
+FIVE_R_HEIGHT = 1500
+
+# 3 slots strictly 3:2 aspect ratio:
+# Slot 1 (Top Large): 1440x960, Slot 2 (Bottom-Left): 708x472, Slot 3 (Bottom-Right): 708x472
+FIVE_R_PHOTO_SLOTS = [
+    (32, 24, 1440, 960),
+    (32, 1006, 708, 472),
+    (764, 1006, 708, 472),
+]
+
+LAYOUT_STRIP = "3-Photo Strip (817×1744)"
+LAYOUT_5R = "5R Landscape (2100×1500)"
+AVAILABLE_LAYOUTS = [
+    LAYOUT_STRIP,
+    LAYOUT_5R,
+]
 
 # -------------------------------------------------------------
 # A4 SHEET SPECIFICATIONS (2480 x 3508 @ 300 DPI)

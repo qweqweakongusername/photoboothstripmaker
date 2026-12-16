@@ -82,8 +82,9 @@ def run_tests():
 
     app = QApplication.instance() or QApplication(sys.argv)
     window = PhotoBoothStudioApp()
-    assert window.tabs.count() == 2, f"Expected 2 tabs, got {window.tabs.count()}"
+    assert window.tabs.count() == 3, f"Expected 3 tabs, got {window.tabs.count()}"
     print(f"[OK] PyQt6 Application GUI initialized successfully with {window.tabs.count()} tabs.")
+    window.close()
 
     print("\n=== ALL TESTS PASSED SUCCESSFULLY! ===")
 

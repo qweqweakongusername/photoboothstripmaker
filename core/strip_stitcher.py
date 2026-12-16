@@ -2,7 +2,7 @@ import os
 import glob
 from datetime import datetime
 from PIL import Image
-from typing import List, Optional, Union
+from typing import List, Optional, Tuple, Union
 from config.settings import (
     STRIP_WIDTH,
     STRIP_HEIGHT,
@@ -11,7 +11,12 @@ from config.settings import (
     PHOTO_X_OFFSET,
     PHOTO_Y_POSITIONS,
     DEFAULT_TEMPLATE_PATH,
-    SAVED_STRIPS_DIR
+    SAVED_STRIPS_DIR,
+    FIVE_R_WIDTH,
+    FIVE_R_HEIGHT,
+    FIVE_R_PHOTO_SLOTS,
+    DEFAULT_5R_TEMPLATE_PATH,
+    SAVED_5R_DIR,
 )
 from core.image_processor import (
     open_image_safely,
@@ -19,6 +24,100 @@ from core.image_processor import (
     apply_filter,
     add_footer_text
 )
+
+def _load_template_layer(
+    template_path: Optional[str],
+    default_path: str,
+    target_w: int,
+    target_h: int
+) -> Tuple[Image.Image, Optional[Image.Image], bool]:
+    """
+    Loads a template (supporting both opaque backgrounds and transparent PNG cutouts).
+    If template_path == "", returns a clean white canvas with no template.
+    Returns (base_canvas, overlay_img, is_overlay_frame).
+    """
+    if template_path == "":
+        return Image.new("RGBA", (target_w, target_h), (255, 255, 255, 255)), None, False
+
+    active_template = template_path if (template_path and os.path.exists(template_path)) else default_path
+    if active_template and os.path.exists(active_template):
+        try:
+            loaded_tpl = Image.open(active_template).convert("RGBA")
+            if loaded_tpl.size != (target_w, target_h):
+                loaded_tpl = loaded_tpl.resize((target_w, target_h), Image.Resampling.LANCZOS)
+
+            alpha_extrema = loaded_tpl.getextrema()[3]
+            min_alpha = alpha_extrema[0] if isinstance(alpha_extrema, tuple) else alpha_extrema
+            if min_alpha < 250:
+                return Image.new("RGBA", (target_w, target_h), (255, 255, 255, 255)), loaded_tpl, True
+            else:
+                return loaded_tpl.copy(), None, False
+        except Exception as e:
+            print(f"[StripStitcher] Error loading template: {e}")
+
+    return Image.new("RGBA", (target_w, target_h), (255, 255, 255, 255)), None, False
+
+def _render_layout(
+    photo_sources: List[Union[str, Image.Image]],
+    slots: List[Tuple[int, int, int, int]],
+    canvas_w: int,
+    canvas_h: int,
+    template_path: Optional[str],
+    default_template_path: str,
+    filter_name: str,
+    fit_mode: str,
+    footer_text: Optional[str] = None,
+    output_filename: Optional[str] = None,
+    output_dir: Optional[str] = None,
+    default_output_dir: str = SAVED_STRIPS_DIR,
+    dpi: Optional[Tuple[int, int]] = None
+) -> Image.Image:
+    """Shared layout renderer for both 3-photo vertical strips and 5R landscape templates."""
+    canvas, template_img, is_overlay_frame = _load_template_layer(
+        template_path, default_template_path, canvas_w, canvas_h
+    )
+
+    for idx, source in enumerate(photo_sources[:len(slots)]):
+        if source is None:
+            continue
+        try:
+            if isinstance(source, str):
+                if not os.path.exists(source):
+                    continue
+                img = open_image_safely(source)
+            else:
+                img = source.convert("RGBA")
+
+            x_pos, y_pos, box_w, box_h = slots[idx]
+            processed_photo = fit_image_to_box(img, box_w, box_h, fit_mode)
+
+            if filter_name and filter_name != "Original":
+                processed_photo = apply_filter(processed_photo, filter_name)
+
+            canvas.paste(processed_photo, (x_pos, y_pos), processed_photo)
+        except Exception as e:
+            print(f"[StripStitcher] Error processing photo slot {idx + 1}: {e}")
+
+    if is_overlay_frame and template_img is not None:
+        try:
+            canvas.paste(template_img, (0, 0), template_img)
+        except Exception as e:
+            print(f"[StripStitcher] Error applying overlay frame: {e}")
+
+    if footer_text and footer_text.strip():
+        canvas = add_footer_text(canvas, footer_text.strip())
+
+    if output_filename:
+        dest_dir = output_dir or default_output_dir
+        os.makedirs(dest_dir, exist_ok=True)
+        save_path = os.path.join(dest_dir, output_filename)
+        export_img = canvas.convert("RGB")
+        if dpi:
+            export_img.save(save_path, "PNG", dpi=dpi, compress_level=2)
+        else:
+            export_img.save(save_path, "PNG", compress_level=2)
+
+    return canvas
 
 def build_photo_strip(
     photo_sources: List[Union[str, Image.Image]],
@@ -34,77 +133,50 @@ def build_photo_strip(
     Handles background templates (e.g. assets/template.png), overlay frames,
     aspect fit modes (preserving 100% of photo visibility), filters, and footer text.
     """
-    active_template = template_path if (template_path and os.path.exists(template_path)) else DEFAULT_TEMPLATE_PATH
-    template_img = None
-    is_overlay_frame = False
+    strip_slots = [(PHOTO_X_OFFSET, y_pos, PHOTO_WIDTH, PHOTO_HEIGHT) for y_pos in PHOTO_Y_POSITIONS]
+    return _render_layout(
+        photo_sources=photo_sources,
+        slots=strip_slots,
+        canvas_w=STRIP_WIDTH,
+        canvas_h=STRIP_HEIGHT,
+        template_path=template_path,
+        default_template_path=DEFAULT_TEMPLATE_PATH,
+        filter_name=filter_name,
+        fit_mode=fit_mode,
+        footer_text=footer_text,
+        output_filename=output_filename,
+        output_dir=output_dir,
+        default_output_dir=SAVED_STRIPS_DIR,
+    )
 
-    if active_template and os.path.exists(active_template):
-        try:
-            loaded_tpl = Image.open(active_template).convert("RGBA")
-            if loaded_tpl.size != (STRIP_WIDTH, STRIP_HEIGHT):
-                loaded_tpl = loaded_tpl.resize((STRIP_WIDTH, STRIP_HEIGHT), Image.Resampling.LANCZOS)
-            
-            # Check if template has transparent cutouts (overlay frame) or is opaque background
-            alpha_extrema = loaded_tpl.getextrema()[3]
-            min_alpha = alpha_extrema[0] if isinstance(alpha_extrema, tuple) else alpha_extrema
-            if min_alpha < 250:
-                is_overlay_frame = True
-                template_img = loaded_tpl
-                canvas = Image.new("RGBA", (STRIP_WIDTH, STRIP_HEIGHT), (255, 255, 255, 255))
-            else:
-                # Opaque background template (like standard photobooth template)
-                is_overlay_frame = False
-                canvas = loaded_tpl.copy()
-        except Exception as e:
-            print(f"[StripStitcher] Error loading template: {e}")
-            canvas = Image.new("RGBA", (STRIP_WIDTH, STRIP_HEIGHT), (255, 255, 255, 255))
-    else:
-        canvas = Image.new("RGBA", (STRIP_WIDTH, STRIP_HEIGHT), (255, 255, 255, 255))
-
-    # Paste photos onto the canvas layer
-    for idx, source in enumerate(photo_sources[:3]):
-        if source is None:
-            continue
-        try:
-            if isinstance(source, str):
-                if not os.path.exists(source):
-                    continue
-                img = open_image_safely(source)
-            else:
-                img = source.convert("RGBA")
-
-            # Fit according to chosen fit mode (Default: Entire photo visible)
-            processed_photo = fit_image_to_box(img, PHOTO_WIDTH, PHOTO_HEIGHT, fit_mode)
-
-            # Apply filter
-            if filter_name and filter_name != "Original":
-                processed_photo = apply_filter(processed_photo, filter_name)
-
-            # Position
-            y_pos = PHOTO_Y_POSITIONS[idx]
-            canvas.paste(processed_photo, (PHOTO_X_OFFSET, y_pos), processed_photo)
-        except Exception as e:
-            print(f"[StripStitcher] Error processing photo slot {idx + 1}: {e}")
-
-    # If the template was a transparent overlay frame, paste it on top of the photos now
-    if is_overlay_frame and template_img is not None:
-        try:
-            canvas.paste(template_img, (0, 0), template_img)
-        except Exception as e:
-            print(f"[StripStitcher] Error applying overlay frame: {e}")
-
-    # Optional Footer Text
-    if footer_text and footer_text.strip():
-        canvas = add_footer_text(canvas, footer_text.strip())
-
-    # Save if output path specified
-    if output_filename:
-        dest_dir = output_dir or SAVED_STRIPS_DIR
-        os.makedirs(dest_dir, exist_ok=True)
-        save_path = os.path.join(dest_dir, output_filename)
-        canvas.save(save_path, "PNG")
-
-    return canvas
+def build_5r_layout(
+    photo_sources: List[Union[str, Image.Image]],
+    template_path: Optional[str] = None,
+    filter_name: str = "Original",
+    fit_mode: str = "Fit (Whole Image Visible)",
+    output_filename: Optional[str] = None,
+    output_dir: Optional[str] = None
+) -> Image.Image:
+    """
+    Builds a standalone 5R landscape layout (2100x1500 @ 300 DPI) from up to 3 photos.
+    Uses 3 strictly 3:2 slots (Top Large, Bottom-Left, Bottom-Right) and supports
+    both opaque background templates and transparent PNG overlays (e.g. assets/template_5r.png).
+    """
+    return _render_layout(
+        photo_sources=photo_sources,
+        slots=FIVE_R_PHOTO_SLOTS,
+        canvas_w=FIVE_R_WIDTH,
+        canvas_h=FIVE_R_HEIGHT,
+        template_path=template_path,
+        default_template_path=DEFAULT_5R_TEMPLATE_PATH,
+        filter_name=filter_name,
+        fit_mode=fit_mode,
+        footer_text=None,
+        output_filename=output_filename,
+        output_dir=output_dir,
+        default_output_dir=SAVED_5R_DIR,
+        dpi=(300, 300),
+    )
 
 def batch_compile_folder(
     folder_path: str,

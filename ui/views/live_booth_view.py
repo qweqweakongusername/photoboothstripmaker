@@ -22,9 +22,14 @@ from PyQt6.QtGui import QPixmap, QPainter, QPen, QColor, QFont, QBrush
 from config.settings import (
     DEFAULT_WATCH_DIR,
     DEFAULT_TEMPLATE_PATH,
+    DEFAULT_5R_TEMPLATE_PATH,
     SAVED_STRIPS_DIR,
+    SAVED_5R_DIR,
     AVAILABLE_FILTERS,
-    AVAILABLE_FIT_MODES
+    AVAILABLE_FIT_MODES,
+    AVAILABLE_LAYOUTS,
+    LAYOUT_STRIP,
+    LAYOUT_5R,
 )
 from core.folder_watcher import FolderWatcherThread
 from core.booth_session import BoothSessionController
@@ -51,14 +56,26 @@ class PhotoboothStageCanvas(QLabel):
 
         # Modes: 'idle', 'photo', 'stitching', 'strip_ready'
         self.display_mode = 'idle'
+        self.active_layout = LAYOUT_STRIP
         self.status_title = "READY FOR PHOTO 1 OF 3"
         self.status_subtitle = "Press camera shutter on your Sony A6400 to begin"
         self._current_pixmap: QPixmap = None
 
+    def set_layout_mode(self, layout_mode: str):
+        self.active_layout = layout_mode
+        if self.display_mode == 'idle':
+            self.update()
+
+    def _layout_labels(self):
+        if self.active_layout == LAYOUT_5R:
+            return "5R photo", "saved_5r/", "5R PHOTO COMPLETE!"
+        return "photo strip", "saved_strips/", "PHOTO STRIP COMPLETE!"
+
     def show_photo_preview(self, photo_path: str, shot_index: int, total_shots: int = 3):
         self.display_mode = 'photo'
+        layout_noun, _, _ = self._layout_labels()
         self.status_title = f"PHOTO {shot_index + 1} OF {total_shots} CAPTURED!"
-        self.status_subtitle = "Get ready for the next shot..." if (shot_index + 1 < total_shots) else "✨ All 3 captured! Compiling your photo strip..."
+        self.status_subtitle = "Get ready for the next shot..." if (shot_index + 1 < total_shots) else f"✨ All 3 captured! Compiling your {layout_noun}..."
         pix = QPixmap(photo_path)
         if not pix.isNull():
             self._current_pixmap = pix
@@ -66,14 +83,16 @@ class PhotoboothStageCanvas(QLabel):
 
     def show_stitching(self):
         self.display_mode = 'stitching'
-        self.status_title = "✨ CREATING YOUR PHOTO STRIP..."
+        layout_noun, _, _ = self._layout_labels()
+        self.status_title = f"✨ CREATING YOUR {layout_noun.upper()}..."
         self.status_subtitle = "Assembling 3 photos and applying template..."
         self.update()
 
     def show_completed_strip(self, strip_path: str, countdown_sec: int = 4):
         self.display_mode = 'strip_ready'
-        self.status_title = "🎉 PHOTO STRIP COMPLETE!"
-        self.status_subtitle = f"Saved to saved_strips/ • Next group in {countdown_sec}s..."
+        _, folder_lbl, done_title = self._layout_labels()
+        self.status_title = f"🎉 {done_title}"
+        self.status_subtitle = f"Saved to {folder_lbl} • Next group in {countdown_sec}s..."
         pix = QPixmap(strip_path)
         if not pix.isNull():
             self._current_pixmap = pix
@@ -81,7 +100,8 @@ class PhotoboothStageCanvas(QLabel):
 
     def update_countdown(self, seconds_left: int):
         if self.display_mode == 'strip_ready':
-            self.status_subtitle = f"Saved to saved_strips/ • Next group in {seconds_left}s..."
+            _, folder_lbl, _ = self._layout_labels()
+            self.status_subtitle = f"Saved to {folder_lbl} • Next group in {seconds_left}s..."
             self.update()
 
     def reset_to_idle(self):
@@ -242,15 +262,17 @@ class LiveBoothView(QWidget):
     """
     Tab 0: Folder-Based Photobooth Studio
     Monitors Sony Remote destination folder, tracks shots (1/3 -> 2/3 -> 3/3),
-    renders real-time previews, and automatically compiles 817x1744 photo strips.
+    renders real-time previews, and automatically compiles 817x1744 strips or 2100x1500 5R layouts.
     """
     stripCreated = pyqtSignal(str)
+    fiveRCreated = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
 
         self.session_ctrl = BoothSessionController(self)
         self.folder_watcher = FolderWatcherThread(watch_dir=DEFAULT_WATCH_DIR, parent=self)
+        self._custom_templates = {LAYOUT_STRIP: None, LAYOUT_5R: None}
 
         self.setup_ui()
         self.connect_signals()
@@ -399,11 +421,33 @@ class LiveBoothView(QWidget):
 
         right_layout.addWidget(folder_box)
 
-        # Group 2: Auto-Strip Styling & Branding
-        style_box = QGroupBox("Auto-Strip Styling")
+        # Group 2: Auto-Layout, Template & Styling
+        style_box = QGroupBox("Auto-Layout & Styling")
         style_layout = QVBoxLayout(style_box)
         style_layout.setContentsMargins(10, 14, 10, 10)
         style_layout.setSpacing(8)
+
+        # Layout Mode
+        layout_row = QHBoxLayout()
+        l_lbl = QLabel("Layout:")
+        l_lbl.setStyleSheet("font-size: 11px; color: #94A3B8; min-width: 60px;")
+        self.style_layout_mode = QComboBox()
+        self.style_layout_mode.addItems(AVAILABLE_LAYOUTS)
+        self.style_layout_mode.currentTextChanged.connect(self.on_layout_mode_changed)
+        layout_row.addWidget(l_lbl)
+        layout_row.addWidget(self.style_layout_mode, stretch=1)
+        style_layout.addLayout(layout_row)
+
+        # Template
+        tpl_row = QHBoxLayout()
+        tpl_lbl = QLabel("Template:")
+        tpl_lbl.setStyleSheet("font-size: 11px; color: #94A3B8; min-width: 60px;")
+        self.style_template = QComboBox()
+        self._populate_template_dropdown(LAYOUT_STRIP)
+        self.style_template.currentIndexChanged.connect(self.on_template_changed)
+        tpl_row.addWidget(tpl_lbl)
+        tpl_row.addWidget(self.style_template, stretch=1)
+        style_layout.addLayout(tpl_row)
 
         # Filter
         f_row = QHBoxLayout()
@@ -427,7 +471,7 @@ class LiveBoothView(QWidget):
         fit_row.addWidget(self.style_fit, stretch=1)
         style_layout.addLayout(fit_row)
 
-        # Footer Text
+        # Footer Text (Strip only)
         txt_row = QHBoxLayout()
         txt_lbl = QLabel("Footer:")
         txt_lbl.setStyleSheet("font-size: 11px; color: #94A3B8; min-width: 60px;")
@@ -440,9 +484,9 @@ class LiveBoothView(QWidget):
 
         right_layout.addWidget(style_box)
 
-        # Group 3: Latest Created Strip Preview
-        preview_box = QGroupBox("Latest Created Strip")
-        preview_layout = QVBoxLayout(preview_box)
+        # Group 3: Latest Output Preview
+        self.preview_box = QGroupBox("Latest Created Output")
+        preview_layout = QVBoxLayout(self.preview_box)
         preview_layout.setContentsMargins(10, 14, 10, 10)
         preview_layout.setSpacing(8)
 
@@ -458,7 +502,7 @@ class LiveBoothView(QWidget):
                 font-size: 11px;
             }
         """)
-        self.latest_strip_thumb.setText("No strip generated yet\nShoot 3 photos to build strip")
+        self.latest_strip_thumb.setText("No output generated yet\nShoot 3 photos to build layout")
         preview_layout.addWidget(self.latest_strip_thumb)
 
         self.lbl_latest_name = QLabel("")
@@ -466,7 +510,7 @@ class LiveBoothView(QWidget):
         self.lbl_latest_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
         preview_layout.addWidget(self.lbl_latest_name)
 
-        right_layout.addWidget(preview_box)
+        right_layout.addWidget(self.preview_box)
         right_layout.addStretch()
 
         right_scroll.setWidget(right_widget)
@@ -488,6 +532,60 @@ class LiveBoothView(QWidget):
         self.session_ctrl.countdownTick.connect(self.on_countdown_tick)
         self.session_ctrl.statusMessage.connect(self.session_subtitle.setText)
 
+    def _populate_template_dropdown(self, layout_mode: str):
+        self.style_template.blockSignals(True)
+        self.style_template.clear()
+        if layout_mode == LAYOUT_5R:
+            self.style_template.addItem("Default (assets/template_5r.png)", DEFAULT_5R_TEMPLATE_PATH)
+        else:
+            self.style_template.addItem("Default (assets/template.png)", DEFAULT_TEMPLATE_PATH)
+        self.style_template.addItem("Minimalist White (No Frame)", "")
+
+        custom_path = self._custom_templates.get(layout_mode)
+        if custom_path and os.path.exists(custom_path):
+            self.style_template.addItem(f"Custom ({os.path.basename(custom_path)})", custom_path)
+            self.style_template.setCurrentIndex(2)
+        else:
+            self.style_template.addItem("Browse Custom Template...", "browse")
+            self.style_template.setCurrentIndex(0)
+        self.style_template.blockSignals(False)
+
+    def on_layout_mode_changed(self, layout_mode: str):
+        self.session_ctrl.set_layout_mode(layout_mode)
+        self.canvas.set_layout_mode(layout_mode)
+        self._populate_template_dropdown(layout_mode)
+        self.session_ctrl.set_template(self.style_template.currentData())
+
+        is_5r = (layout_mode == LAYOUT_5R)
+        self.style_footer.setEnabled(not is_5r)
+        self.style_footer.setPlaceholderText("Disabled on 5R (uses template artwork)" if is_5r else "Event Name / Date")
+
+        badge_tips = (
+            ["Shot 1 • Top Large", "Shot 2 • Bottom-Left", "Shot 3 • Bottom-Right"]
+            if is_5r else
+            ["Shot 1 • Top", "Shot 2 • Middle", "Shot 3 • Bottom"]
+        )
+        for badge, tip in zip(self.badges, badge_tips):
+            badge.setToolTip(tip)
+
+    def on_template_changed(self, index: int):
+        selected_data = self.style_template.currentData()
+        layout_mode = self.style_layout_mode.currentText()
+        if selected_data == "browse":
+            file_path, _ = QFileDialog.getOpenFileName(
+                self, "Select Layout Background / Overlay Template", "", "Images (*.png *.jpg *.jpeg)"
+            )
+            if file_path:
+                self._custom_templates[layout_mode] = file_path
+                self.style_template.setItemText(index, f"Custom ({os.path.basename(file_path)})")
+                self.style_template.setItemData(index, file_path)
+                self.session_ctrl.set_template(file_path)
+            else:
+                self.style_template.setCurrentIndex(0)
+                self.session_ctrl.set_template(self.style_template.currentData())
+        else:
+            self.session_ctrl.set_template(selected_data)
+
     def choose_watch_folder(self):
         new_dir = QFileDialog.getExistingDirectory(self, "Select Sony Remote Save Destination", self.folder_watcher.watch_dir)
         if new_dir:
@@ -501,6 +599,7 @@ class LiveBoothView(QWidget):
             self.canvas.show_photo_preview(photo_path, slot_idx, 3)
 
     def on_session_progress(self, current: int, total: int):
+        target_name = "5R photo" if self.session_ctrl.layout_mode == LAYOUT_5R else "photo strip"
         if current == 0:
             self.session_subtitle.setText(f"Ready for Photo 1 of {total} (Press Camera Shutter)")
             self.session_subtitle.setStyleSheet("font-size: 12px; font-weight: 600; color: #38BDF8;")
@@ -508,11 +607,11 @@ class LiveBoothView(QWidget):
             self.session_subtitle.setText(f"Captured {current} of {total}! Shoot next photo...")
             self.session_subtitle.setStyleSheet("font-size: 12px; font-weight: 700; color: #F59E0B;")
         else:
-            self.session_subtitle.setText("All 3 photos captured! Compiling photo strip...")
+            self.session_subtitle.setText(f"All 3 photos captured! Compiling {target_name}...")
             self.session_subtitle.setStyleSheet("font-size: 12px; font-weight: 800; color: #10B981;")
 
-    def on_strip_completed(self, strip_path: str):
-        pix = QPixmap(strip_path)
+    def on_strip_completed(self, output_path: str):
+        pix = QPixmap(output_path)
         if not pix.isNull():
             self.latest_strip_thumb.setPixmap(
                 pix.scaled(
@@ -521,13 +620,17 @@ class LiveBoothView(QWidget):
                     Qt.TransformationMode.SmoothTransformation
                 )
             )
-        self.lbl_latest_name.setText(os.path.basename(strip_path))
-        self.canvas.show_completed_strip(strip_path, 4)
-        self.stripCreated.emit(strip_path)
+        self.lbl_latest_name.setText(os.path.basename(output_path))
+        self.canvas.show_completed_strip(output_path, 4)
+        if self.session_ctrl.layout_mode == LAYOUT_5R:
+            self.fiveRCreated.emit(output_path)
+        else:
+            self.stripCreated.emit(output_path)
 
     def on_countdown_tick(self, seconds_left: int):
         if seconds_left > 0:
-            self.session_subtitle.setText(f"✓ Strip complete! Next session starts in {seconds_left}s...")
+            done_lbl = "5R complete" if self.session_ctrl.layout_mode == LAYOUT_5R else "Strip complete"
+            self.session_subtitle.setText(f"✓ {done_lbl}! Next session starts in {seconds_left}s...")
             self.session_subtitle.setStyleSheet("font-size: 12px; font-weight: 800; color: #10B981;")
             self.canvas.update_countdown(seconds_left)
 

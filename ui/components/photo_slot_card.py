@@ -127,6 +127,10 @@ class PhotoSlotCard(QFrame):
 
         main_layout.addLayout(right_container, stretch=1)
 
+    def set_slot_title(self, title: str):
+        self.slot_title = title
+        self.badge_label.setText(title)
+
     def set_image(self, file_path: str):
         if not file_path or not os.path.exists(file_path):
             self.clear_slot()
