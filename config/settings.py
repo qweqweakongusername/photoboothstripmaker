@@ -1,26 +1,36 @@
 import os
 import sys
 
-def resource_path(relative_path: str) -> str:
-    """Get absolute path to resource, works for dev and for PyInstaller bundle."""
-    try:
-        base_path = sys._MEIPASS
-    except Exception:
-        base_path = os.path.abspath(".")
-    return os.path.join(base_path, relative_path)
+def get_app_dir() -> str:
+    """Return executable directory when frozen, or current working directory in dev."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.abspath(".")
 
 # -------------------------------------------------------------
 # DIRECTORY PATHS
 # -------------------------------------------------------------
-APP_DIR = os.path.abspath(".")
+APP_DIR = get_app_dir()
+
+def resource_path(relative_path: str) -> str:
+    """Get absolute path to resource, preferring external file next to .exe if present."""
+    external = os.path.join(APP_DIR, relative_path)
+    if os.path.exists(external):
+        return external
+    try:
+        base_path = sys._MEIPASS
+    except Exception:
+        base_path = APP_DIR
+    return os.path.join(base_path, relative_path)
+
 ASSETS_DIR = resource_path("assets")
 SAVED_STRIPS_DIR = os.path.join(APP_DIR, "saved_strips")
 SAVED_5R_DIR = os.path.join(APP_DIR, "saved_5r")
 A4_HISTORY_DIR = os.path.join(APP_DIR, "a4_history")
 TEMP_DIR = os.path.join(APP_DIR, "temp_captures")
 
-DEFAULT_TEMPLATE_PATH = os.path.join(ASSETS_DIR, "template.png")
-DEFAULT_5R_TEMPLATE_PATH = os.path.join(ASSETS_DIR, "template_5r.png")
+DEFAULT_TEMPLATE_PATH = resource_path(os.path.join("assets", "template.png"))
+DEFAULT_5R_TEMPLATE_PATH = resource_path(os.path.join("assets", "template_5r.png"))
 
 # Ensure all runtime folders exist
 for folder in [SAVED_STRIPS_DIR, SAVED_5R_DIR, A4_HISTORY_DIR, TEMP_DIR]:
