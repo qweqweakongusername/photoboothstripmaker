@@ -3,7 +3,8 @@ from datetime import datetime
 from PIL import Image
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
-    QLineEdit, QGroupBox, QFileDialog, QSplitter, QScrollArea, QMessageBox, QSizePolicy
+    QLineEdit, QGroupBox, QFileDialog, QSplitter, QScrollArea, QMessageBox,
+    QSizePolicy, QCheckBox
 )
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent
@@ -12,6 +13,7 @@ from config.settings import (
     AVAILABLE_FILTERS, AVAILABLE_FIT_MODES, AVAILABLE_LAYOUTS,
     LAYOUT_STRIP, LAYOUT_5R, LAYOUT_4R,
     DEFAULT_TEMPLATE_PATH, DEFAULT_5R_TEMPLATE_PATH, DEFAULT_4R_TEMPLATE_PATH,
+    DEFAULT_4R_OVERLAY_PATH,
     SAVED_STRIPS_DIR, SAVED_5R_DIR, SAVED_4R_DIR, STRIP_WIDTH, STRIP_HEIGHT,
     FIVE_R_WIDTH, FIVE_R_HEIGHT, FOUR_R_WIDTH, FOUR_R_HEIGHT, TEMP_DIR
 )
@@ -44,6 +46,7 @@ class StripStudioView(QWidget):
         self.active_layout = LAYOUT_STRIP
         self._custom_templates = {LAYOUT_STRIP: None, LAYOUT_5R: None, LAYOUT_4R: None}
         self.custom_template_path = DEFAULT_TEMPLATE_PATH
+        self.custom_4r_overlay_path = DEFAULT_4R_OVERLAY_PATH
         
         # Debounce timer for smooth live rendering
         self.render_timer = QTimer(self)
@@ -179,6 +182,24 @@ class StripStudioView(QWidget):
         template_row.addWidget(template_lbl)
         template_row.addWidget(self.template_dropdown, stretch=1)
         style_layout.addLayout(template_row)
+
+        # Row 3b: 4R Foreground Design Overlay (4R only)
+        self.overlay_4r_container = QWidget()
+        ov_row = QHBoxLayout(self.overlay_4r_container)
+        ov_row.setContentsMargins(0, 0, 0, 0)
+        ov_row.setSpacing(6)
+        self.chk_4r_overlay = QCheckBox("4R Overlay:")
+        self.chk_4r_overlay.setChecked(True)
+        self.chk_4r_overlay.setStyleSheet("font-size: 11px; font-weight: 600; color: #94A3B8; min-width: 80px;")
+        self.chk_4r_overlay.toggled.connect(self.on_4r_overlay_toggled)
+        self.overlay_4r_dropdown = QComboBox()
+        self.overlay_4r_dropdown.addItem("Default (assets/overlay_4r.png)", DEFAULT_4R_OVERLAY_PATH)
+        self.overlay_4r_dropdown.addItem("Browse Custom Overlay...", "browse")
+        self.overlay_4r_dropdown.currentIndexChanged.connect(self.on_4r_overlay_changed)
+        ov_row.addWidget(self.chk_4r_overlay)
+        ov_row.addWidget(self.overlay_4r_dropdown, stretch=1)
+        self.overlay_4r_container.setVisible(False)
+        style_layout.addWidget(self.overlay_4r_container)
 
         # Row 4: Footer Text
         text_row = QHBoxLayout()
@@ -334,6 +355,7 @@ class StripStudioView(QWidget):
     def on_layout_changed(self, layout_mode: str):
         self.active_layout = layout_mode
         is_card = layout_mode in (LAYOUT_5R, LAYOUT_4R)
+        is_4r = (layout_mode == LAYOUT_4R)
         card_tag = "5R" if layout_mode == LAYOUT_5R else "4R"
 
         slot_titles = (
@@ -348,7 +370,44 @@ class StripStudioView(QWidget):
 
         self.footer_input.setEnabled(not is_card)
         self.footer_input.setPlaceholderText(f"Disabled on {card_tag} (uses template artwork)" if is_card else "Optional event title or date")
+        self.overlay_4r_container.setVisible(is_4r)
+        self._sync_4r_overlay_ui()
         self.btn_save_strip.setText(f"💾 SAVE {card_tag} PHOTO" if is_card else "💾 SAVE STRIP")
+        self.schedule_render()
+
+    def _sync_4r_overlay_ui(self):
+        is_minimalist = (self.custom_template_path == "")
+        self.chk_4r_overlay.setEnabled(not is_minimalist)
+        self.overlay_4r_dropdown.setEnabled((not is_minimalist) and self.chk_4r_overlay.isChecked())
+
+    def _get_active_4r_overlay(self) -> str:
+        if self.custom_template_path == "" or not self.chk_4r_overlay.isChecked():
+            return None
+        return self.custom_4r_overlay_path
+
+    def on_4r_overlay_toggled(self, _checked: bool):
+        self._sync_4r_overlay_ui()
+        self.schedule_render()
+
+    def on_4r_overlay_changed(self, index: int):
+        selected_data = self.overlay_4r_dropdown.currentData()
+        if selected_data == "browse":
+            file_path, _ = QFileDialog.getOpenFileName(
+                self, "Select 4R Foreground Design PNG", "", "PNG Images (*.png);;Images (*.png *.jpg *.jpeg)"
+            )
+            if file_path:
+                self.custom_4r_overlay_path = file_path
+                self.overlay_4r_dropdown.blockSignals(True)
+                self.overlay_4r_dropdown.setItemText(index, f"Custom ({os.path.basename(file_path)})")
+                self.overlay_4r_dropdown.setItemData(index, file_path)
+                self.overlay_4r_dropdown.blockSignals(False)
+            else:
+                self.overlay_4r_dropdown.blockSignals(True)
+                self.overlay_4r_dropdown.setCurrentIndex(0)
+                self.overlay_4r_dropdown.blockSignals(False)
+                self.custom_4r_overlay_path = self.overlay_4r_dropdown.currentData()
+        else:
+            self.custom_4r_overlay_path = selected_data
         self.schedule_render()
 
     def on_template_changed(self, index: int):
@@ -367,6 +426,7 @@ class StripStudioView(QWidget):
                 self.custom_template_path = self.template_dropdown.currentData()
         else:
             self.custom_template_path = selected_data
+        self._sync_4r_overlay_ui()
         self.schedule_render()
 
     def _update_button_states(self):
@@ -415,6 +475,7 @@ class StripStudioView(QWidget):
                     template_path=template,
                     filter_name=filter_name,
                     fit_mode=fit_mode,
+                    overlay_path=self._get_active_4r_overlay(),
                 )
                 self.preview_canvas.set_pil_image(rendered, f"Live Render: {FOUR_R_WIDTH}×{FOUR_R_HEIGHT} px (4R @ 300 DPI)")
             else:
@@ -470,7 +531,8 @@ class StripStudioView(QWidget):
                     filter_name=filter_name,
                     fit_mode=fit_mode,
                     output_filename=filename,
-                    output_dir=SAVED_4R_DIR
+                    output_dir=SAVED_4R_DIR,
+                    overlay_path=self._get_active_4r_overlay(),
                 )
                 saved_path = os.path.join(SAVED_4R_DIR, filename)
                 self.fourRCreated.emit(saved_path)

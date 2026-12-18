@@ -157,7 +157,7 @@ def test_4r_session_and_template_modes():
         img.save(p, "JPEG")
         dummy_photos.append(p)
 
-    # 5A: Direct 4R build with opaque custom background template
+    # 5A: Direct 4R build with opaque custom background template + default overlay_4r.png
     opaque_tpl = os.path.join(TEMP_DIR, "test_opaque_4r_bg.jpg")
     Image.new("RGB", (FOUR_R_WIDTH, FOUR_R_HEIGHT), color=(25, 35, 55)).save(opaque_tpl, "JPEG")
     out_opaque = os.path.join(SAVED_4R_DIR, "test_4r_opaque.png")
@@ -173,6 +173,18 @@ def test_4r_session_and_template_modes():
         assert dpi and round(dpi[0]) == 300 and round(dpi[1]) == 300, f"Expected 300 DPI, got {dpi}"
         assert im.getpixel((160, 124))[:3][0] > 170, "Slot 1 photo should sit on top of opaque background"
         assert im.getpixel((1500, 400))[:3][2] > 40, "Right branding area should preserve custom background"
+        # Pixel (705, 760) is inside Slot 1 AND inside cocktail glass sticker in overlay_4r.png
+        px_ov = im.getpixel((705, 760))[:3]
+        assert px_ov[0] > 235 and px_ov[2] < 15, f"4R overlay sticker should render on top of photo, got {px_ov}"
+
+    # 5A-2: Verify Minimalist White ("") skips overlay AND overlay_path=None skips overlay
+    img_minimal = build_4r_layout(photo_sources=dummy_photos, template_path="")
+    px_min = img_minimal.getpixel((705, 760))[:3]
+    assert px_min[2] > 40, f"Minimalist White should skip 4R overlay, got {px_min}"
+
+    img_no_ov = build_4r_layout(photo_sources=dummy_photos, template_path=opaque_tpl, overlay_path=None)
+    px_no_ov = img_no_ov.getpixel((705, 760))[:3]
+    assert px_no_ov[2] > 40, f"Disabling overlay should show underlying photo, got {px_no_ov}"
 
     # 5B: Session controller switched to 4R mode using default assets/template_4r.png
     ctrl = BoothSessionController()
@@ -223,6 +235,11 @@ def test_full_app_instantiation():
     window.tab_live.style_layout_mode.setCurrentText(LAYOUT_4R)
     assert window.tab_live.session_ctrl.layout_mode == LAYOUT_4R
     assert not window.tab_live.style_footer.isEnabled(), "Footer should be disabled on 4R in LiveBoothView"
+    assert window.tab_live.chk_4r_overlay.isChecked() and window.tab_live.chk_4r_overlay.isEnabled()
+    window.tab_live.style_template.setCurrentIndex(1)  # Minimalist White
+    assert not window.tab_live.chk_4r_overlay.isEnabled(), "Minimalist White should disable 4R overlay in LiveBoothView"
+    window.tab_live.style_template.setCurrentIndex(0)
+    assert window.tab_live.chk_4r_overlay.isEnabled()
 
     # Verify StripStudioView layout switch
     window.tab_studio.layout_dropdown.setCurrentText(LAYOUT_5R)
@@ -231,6 +248,10 @@ def test_full_app_instantiation():
     window.tab_studio.layout_dropdown.setCurrentText(LAYOUT_4R)
     assert window.tab_studio.active_layout == LAYOUT_4R
     assert not window.tab_studio.footer_input.isEnabled(), "Footer should be disabled on 4R in StripStudioView"
+    assert window.tab_studio.chk_4r_overlay.isChecked() and window.tab_studio.chk_4r_overlay.isEnabled()
+    window.tab_studio.template_dropdown.setCurrentIndex(1)  # Minimalist White
+    assert not window.tab_studio.chk_4r_overlay.isEnabled(), "Minimalist White should disable 4R overlay in StripStudioView"
+    window.tab_studio.template_dropdown.setCurrentIndex(0)
     assert window.tab_studio.slot_cards[0].slot_title == "SLOT 1 • TOP LARGE"
     assert window.tab_studio.slot_cards[1].slot_title == "SLOT 2 • BOTTOM-LEFT"
     assert window.tab_studio.slot_cards[2].slot_title == "SLOT 3 • BOTTOM-RIGHT"

@@ -21,6 +21,7 @@ from config.settings import (
     FOUR_R_HEIGHT,
     FOUR_R_PHOTO_SLOTS,
     DEFAULT_4R_TEMPLATE_PATH,
+    DEFAULT_4R_OVERLAY_PATH,
     SAVED_4R_DIR,
 )
 from core.image_processor import (
@@ -75,9 +76,10 @@ def _render_layout(
     output_filename: Optional[str] = None,
     output_dir: Optional[str] = None,
     default_output_dir: str = SAVED_STRIPS_DIR,
-    dpi: Optional[Tuple[int, int]] = None
+    dpi: Optional[Tuple[int, int]] = None,
+    foreground_overlay_path: Optional[str] = None
 ) -> Image.Image:
-    """Shared layout renderer for both 3-photo vertical strips and 5R landscape templates."""
+    """Shared layout renderer for vertical strips, 5R, and 4R landscape templates."""
     canvas, template_img, is_overlay_frame = _load_template_layer(
         template_path, default_template_path, canvas_w, canvas_h
     )
@@ -108,6 +110,16 @@ def _render_layout(
             canvas.paste(template_img, (0, 0), template_img)
         except Exception as e:
             print(f"[StripStitcher] Error applying overlay frame: {e}")
+
+    # Apply optional foreground sticker/design overlay (skipped on Minimalist White template_path == "")
+    if template_path != "" and foreground_overlay_path and os.path.exists(foreground_overlay_path):
+        try:
+            fg_img = Image.open(foreground_overlay_path).convert("RGBA")
+            if fg_img.size != (canvas_w, canvas_h):
+                fg_img = fg_img.resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
+            canvas.paste(fg_img, (0, 0), fg_img)
+        except Exception as e:
+            print(f"[StripStitcher] Error applying foreground overlay: {e}")
 
     if footer_text and footer_text.strip():
         canvas = add_footer_text(canvas, footer_text.strip())
@@ -189,12 +201,14 @@ def build_4r_layout(
     filter_name: str = "Original",
     fit_mode: str = "Fit (Whole Image Visible)",
     output_filename: Optional[str] = None,
-    output_dir: Optional[str] = None
+    output_dir: Optional[str] = None,
+    overlay_path: Optional[str] = DEFAULT_4R_OVERLAY_PATH
 ) -> Image.Image:
     """
     Builds a standalone 4R landscape layout (1800x1200 @ 300 DPI) from up to 3 photos.
     Uses 3 strictly 3:2 slots (Top Large, Bottom-Left, Bottom-Right) and supports
-    both opaque background templates and transparent PNG overlays (e.g. assets/template_4r.png).
+    both opaque background templates and transparent PNG overlays (e.g. assets/template_4r.png),
+    plus an optional 4R foreground design overlay (e.g. assets/overlay_4r.png).
     """
     return _render_layout(
         photo_sources=photo_sources,
@@ -210,6 +224,7 @@ def build_4r_layout(
         output_dir=output_dir,
         default_output_dir=SAVED_4R_DIR,
         dpi=(300, 300),
+        foreground_overlay_path=overlay_path,
     )
 
 def batch_compile_folder(

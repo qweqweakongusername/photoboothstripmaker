@@ -33,6 +33,7 @@ TEMP_DIR = os.path.join(APP_DIR, "temp_captures")
 DEFAULT_TEMPLATE_PATH = resource_path(os.path.join("assets", "template.png"))
 DEFAULT_5R_TEMPLATE_PATH = resource_path(os.path.join("assets", "template_5r.png"))
 DEFAULT_4R_TEMPLATE_PATH = resource_path(os.path.join("assets", "template_4r.png"))
+DEFAULT_4R_OVERLAY_PATH = resource_path(os.path.join("assets", "overlay_4r.png"))
 
 # Ensure all runtime folders exist
 for folder in [SAVED_STRIPS_DIR, SAVED_5R_DIR, SAVED_4R_DIR, A4_HISTORY_DIR, TEMP_DIR]:
