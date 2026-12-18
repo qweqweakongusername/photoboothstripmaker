@@ -14,6 +14,7 @@ from config.settings import (
     SAVED_4R_DIR,
     DEFAULT_TEMPLATE_PATH,
     DEFAULT_5R_TEMPLATE_PATH,
+    DEFAULT_5R_OVERLAY_PATH,
     DEFAULT_4R_TEMPLATE_PATH,
     DEFAULT_4R_OVERLAY_PATH,
     LAYOUT_STRIP,
@@ -22,10 +23,15 @@ from config.settings import (
     REQUIRED_PHOTOS_PER_STRIP,
     AUTO_RESET_DELAY_SECONDS
 )
-from core.strip_stitcher import build_photo_strip, build_5r_layout, build_4r_layout
+from core.strip_stitcher import (
+    build_photo_strip,
+    build_5r_layout,
+    build_4r_layout,
+    get_next_incrementing_filename,
+)
 
 class StripWorkerThread(QThread):
-    """Worker thread that executes strip or 5R layout stitching in the background."""
+    """Worker thread that executes strip, 5R, or 4R layout stitching in the background."""
     stripFinished = pyqtSignal(str)   # returns absolute path to saved output
     stripFailed = pyqtSignal(str)     # error message
 
@@ -38,7 +44,7 @@ class StripWorkerThread(QThread):
         fit_mode: str,
         footer_text: Optional[str],
         output_dir: str,
-        overlay_4r_path: Optional[str] = DEFAULT_4R_OVERLAY_PATH,
+        overlay_path: Optional[str] = None,
         parent=None
     ):
         super().__init__(parent)
@@ -49,7 +55,7 @@ class StripWorkerThread(QThread):
         self.fit_mode = fit_mode
         self.footer_text = footer_text
         self.output_dir = output_dir
-        self.overlay_4r_path = overlay_4r_path
+        self.overlay_path = overlay_path
 
     def run(self):
         try:
@@ -57,7 +63,7 @@ class StripWorkerThread(QThread):
             os.makedirs(self.output_dir, exist_ok=True)
 
             if self.layout_mode == LAYOUT_5R:
-                filename = f"5r_camera_{timestamp}.png"
+                filename = get_next_incrementing_filename(self.output_dir, "5r")
                 saved_path = os.path.join(self.output_dir, filename)
                 build_5r_layout(
                     photo_sources=self.photo_paths,
@@ -65,10 +71,11 @@ class StripWorkerThread(QThread):
                     filter_name=self.filter_name,
                     fit_mode=self.fit_mode,
                     output_filename=filename,
-                    output_dir=self.output_dir
+                    output_dir=self.output_dir,
+                    overlay_path=self.overlay_path,
                 )
             elif self.layout_mode == LAYOUT_4R:
-                filename = f"4r_camera_{timestamp}.png"
+                filename = get_next_incrementing_filename(self.output_dir, "4r")
                 saved_path = os.path.join(self.output_dir, filename)
                 build_4r_layout(
                     photo_sources=self.photo_paths,
@@ -77,7 +84,7 @@ class StripWorkerThread(QThread):
                     fit_mode=self.fit_mode,
                     output_filename=filename,
                     output_dir=self.output_dir,
-                    overlay_path=self.overlay_4r_path,
+                    overlay_path=self.overlay_path,
                 )
             else:
                 filename = f"strip_camera_{timestamp}.png"
@@ -117,8 +124,11 @@ class BoothSessionController(QObject):
         # Active layout & styling options for auto-generated outputs
         self.layout_mode = LAYOUT_STRIP
         self.template_path: Optional[str] = DEFAULT_TEMPLATE_PATH
-        self.overlay_4r_enabled: bool = True
-        self.overlay_4r_path: Optional[str] = DEFAULT_4R_OVERLAY_PATH
+        self.card_overlay_enabled: bool = True
+        self.card_overlay_paths = {
+            LAYOUT_5R: DEFAULT_5R_OVERLAY_PATH,
+            LAYOUT_4R: DEFAULT_4R_OVERLAY_PATH,
+        }
         self.filter_name = "Original"
         self.fit_mode = "Fit (Whole Image Visible)"
         self.footer_text = ""
@@ -148,10 +158,13 @@ class BoothSessionController(QObject):
     def set_template(self, path: Optional[str]):
         self.template_path = path
 
+    def set_card_overlay(self, enabled: bool, path: Optional[str] = None):
+        self.card_overlay_enabled = enabled
+        if path is not None and self.layout_mode in self.card_overlay_paths:
+            self.card_overlay_paths[self.layout_mode] = path
+
     def set_4r_overlay(self, enabled: bool, path: Optional[str] = None):
-        self.overlay_4r_enabled = enabled
-        if path is not None:
-            self.overlay_4r_path = path
+        self.set_card_overlay(enabled, path)
 
     def set_filter(self, filter_name: str):
         self.filter_name = filter_name
@@ -196,7 +209,10 @@ class BoothSessionController(QObject):
         self.stripBuildingStarted.emit()
         self.statusMessage.emit(f"✨ Creating {self._layout_display_name()}...")
 
-        active_overlay_4r = self.overlay_4r_path if self.overlay_4r_enabled else None
+        active_overlay = (
+            self.card_overlay_paths.get(self.layout_mode)
+            if self.card_overlay_enabled else None
+        )
         self._stitch_worker = StripWorkerThread(
             photo_paths=self.current_photos,
             layout_mode=self.layout_mode,
@@ -205,7 +221,7 @@ class BoothSessionController(QObject):
             fit_mode=self.fit_mode,
             footer_text=self.footer_text,
             output_dir=self.output_dir,
-            overlay_4r_path=active_overlay_4r,
+            overlay_path=active_overlay,
             parent=self
         )
         self._stitch_worker.stripFinished.connect(self._on_strip_finished)

@@ -94,7 +94,8 @@ def test_5r_session_and_template_modes():
         img.save(p, "JPEG")
         dummy_photos.append(p)
 
-    # 4A: Direct 5R build with opaque custom background template
+    # 4A: Direct 5R build with opaque custom background template + default overlay_5r.png
+    from core.strip_stitcher import get_next_incrementing_filename
     opaque_tpl = os.path.join(TEMP_DIR, "test_opaque_5r_bg.jpg")
     Image.new("RGB", (FIVE_R_WIDTH, FIVE_R_HEIGHT), color=(25, 35, 55)).save(opaque_tpl, "JPEG")
     out_opaque = os.path.join(SAVED_5R_DIR, "test_5r_opaque.png")
@@ -111,6 +112,28 @@ def test_5r_session_and_template_modes():
         # Verify slot 1 (32+100, 24+100) has red photo color, right panel (1800, 500) has dark navy background
         assert im.getpixel((132, 124))[:3][0] > 170, "Slot 1 photo should sit on top of opaque background"
         assert im.getpixel((1800, 500))[:3][2] > 40, "Right branding area should preserve custom background"
+        # Pixel (780, 910) is inside Slot 1 AND inside cocktail glass sticker in overlay_5r.png
+        px_ov = im.getpixel((780, 910))[:3]
+        assert px_ov[0] > 220 and px_ov[1] > 130 and px_ov[2] < 70, f"5R overlay sticker should render on top of photo, got {px_ov}"
+
+    # 4A-2: Minimalist White ("") skips overlay AND overlay_path=None skips overlay
+    img_minimal = build_5r_layout(photo_sources=dummy_photos, template_path="")
+    px_min = img_minimal.getpixel((780, 910))[:3]
+    assert px_min[2] < 75 and px_min[1] < 75, f"Minimalist White should skip 5R overlay, got {px_min}"
+
+    img_no_ov = build_5r_layout(photo_sources=dummy_photos, template_path=opaque_tpl, overlay_path=None)
+    px_no_ov = img_no_ov.getpixel((780, 910))[:3]
+    assert px_no_ov[0] > 170 and px_no_ov[1] < 75, f"Disabling 5R overlay should show underlying photo, got {px_no_ov}"
+
+    # 4A-3: Incrementing filename helper check
+    inc_dir = os.path.join(TEMP_DIR, "_inc_test_dir")
+    os.makedirs(inc_dir, exist_ok=True)
+    assert get_next_incrementing_filename(inc_dir, "5r") == "5r_1.png"
+    Image.new("RGB", (10, 10)).save(os.path.join(inc_dir, "5r_1.png"))
+    assert get_next_incrementing_filename(inc_dir, "5r") == "5r_2.png"
+    assert get_next_incrementing_filename(inc_dir, "4r") == "4r_1.png"
+    Image.new("RGB", (10, 10)).save(os.path.join(inc_dir, "4r_1.png"))
+    assert get_next_incrementing_filename(inc_dir, "4r") == "4r_2.png"
 
     # 4B: Session controller switched to 5R mode using default assets/template_5r.png
     ctrl = BoothSessionController()
@@ -129,13 +152,16 @@ def test_5r_session_and_template_modes():
     assert len(completed_5r) == 1, "5R output must be generated after 3 shots"
     path_5r = completed_5r[0]
     assert os.path.dirname(path_5r) == os.path.abspath(SAVED_5R_DIR), f"Expected save in saved_5r, got {path_5r}"
+    assert os.path.basename(path_5r).startswith("5r_") and os.path.basename(path_5r)[3:-4].isdigit(), f"Expected incrementing 5r_<N>.png, got {path_5r}"
     with Image.open(path_5r) as im:
         assert im.size == (FIVE_R_WIDTH, FIVE_R_HEIGHT), f"Expected 2100x1500, got {im.size}"
         print(f"  Generated 5R verified: {os.path.basename(path_5r)} size: {im.size}")
 
-    print("PASS: 5R automated session & custom template replacement verified.")
+    print("PASS: 5R automated session, overlay, incrementing names & custom template verified.")
 
     # Cleanup
+    import shutil
+    shutil.rmtree(inc_dir, ignore_errors=True)
     for p in dummy_photos + [opaque_tpl, out_opaque, path_5r]:
         try:
             if os.path.exists(p):
@@ -203,6 +229,7 @@ def test_4r_session_and_template_modes():
     assert len(completed_4r) == 1, "4R output must be generated after 3 shots"
     path_4r = completed_4r[0]
     assert os.path.dirname(path_4r) == os.path.abspath(SAVED_4R_DIR), f"Expected save in saved_4r, got {path_4r}"
+    assert os.path.basename(path_4r).startswith("4r_") and os.path.basename(path_4r)[3:-4].isdigit(), f"Expected incrementing 4r_<N>.png, got {path_4r}"
     with Image.open(path_4r) as im:
         assert im.size == (FOUR_R_WIDTH, FOUR_R_HEIGHT), f"Expected 1800x1200, got {im.size}"
         print(f"  Generated 4R verified: {os.path.basename(path_4r)} size: {im.size}")
@@ -232,25 +259,27 @@ def test_full_app_instantiation():
     window.tab_live.style_layout_mode.setCurrentText(LAYOUT_5R)
     assert window.tab_live.session_ctrl.layout_mode == LAYOUT_5R
     assert not window.tab_live.style_footer.isEnabled(), "Footer should be disabled on 5R in LiveBoothView"
+    assert window.tab_live.chk_card_overlay.isChecked() and window.tab_live.chk_card_overlay.isEnabled()
     window.tab_live.style_layout_mode.setCurrentText(LAYOUT_4R)
     assert window.tab_live.session_ctrl.layout_mode == LAYOUT_4R
     assert not window.tab_live.style_footer.isEnabled(), "Footer should be disabled on 4R in LiveBoothView"
-    assert window.tab_live.chk_4r_overlay.isChecked() and window.tab_live.chk_4r_overlay.isEnabled()
+    assert window.tab_live.chk_card_overlay.isChecked() and window.tab_live.chk_card_overlay.isEnabled()
     window.tab_live.style_template.setCurrentIndex(1)  # Minimalist White
-    assert not window.tab_live.chk_4r_overlay.isEnabled(), "Minimalist White should disable 4R overlay in LiveBoothView"
+    assert not window.tab_live.chk_card_overlay.isEnabled(), "Minimalist White should disable overlay in LiveBoothView"
     window.tab_live.style_template.setCurrentIndex(0)
-    assert window.tab_live.chk_4r_overlay.isEnabled()
+    assert window.tab_live.chk_card_overlay.isEnabled()
 
     # Verify StripStudioView layout switch
     window.tab_studio.layout_dropdown.setCurrentText(LAYOUT_5R)
     assert window.tab_studio.active_layout == LAYOUT_5R
     assert not window.tab_studio.footer_input.isEnabled(), "Footer should be disabled on 5R in StripStudioView"
+    assert window.tab_studio.chk_card_overlay.isChecked() and window.tab_studio.chk_card_overlay.isEnabled()
     window.tab_studio.layout_dropdown.setCurrentText(LAYOUT_4R)
     assert window.tab_studio.active_layout == LAYOUT_4R
     assert not window.tab_studio.footer_input.isEnabled(), "Footer should be disabled on 4R in StripStudioView"
-    assert window.tab_studio.chk_4r_overlay.isChecked() and window.tab_studio.chk_4r_overlay.isEnabled()
+    assert window.tab_studio.chk_card_overlay.isChecked() and window.tab_studio.chk_card_overlay.isEnabled()
     window.tab_studio.template_dropdown.setCurrentIndex(1)  # Minimalist White
-    assert not window.tab_studio.chk_4r_overlay.isEnabled(), "Minimalist White should disable 4R overlay in StripStudioView"
+    assert not window.tab_studio.chk_card_overlay.isEnabled(), "Minimalist White should disable overlay in StripStudioView"
     window.tab_studio.template_dropdown.setCurrentIndex(0)
     assert window.tab_studio.slot_cards[0].slot_title == "SLOT 1 • TOP LARGE"
     assert window.tab_studio.slot_cards[1].slot_title == "SLOT 2 • BOTTOM-LEFT"

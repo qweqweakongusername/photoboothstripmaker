@@ -12,12 +12,15 @@ from PyQt6.QtGui import QDragEnterEvent, QDropEvent
 from config.settings import (
     AVAILABLE_FILTERS, AVAILABLE_FIT_MODES, AVAILABLE_LAYOUTS,
     LAYOUT_STRIP, LAYOUT_5R, LAYOUT_4R,
-    DEFAULT_TEMPLATE_PATH, DEFAULT_5R_TEMPLATE_PATH, DEFAULT_4R_TEMPLATE_PATH,
-    DEFAULT_4R_OVERLAY_PATH,
+    DEFAULT_TEMPLATE_PATH, DEFAULT_5R_TEMPLATE_PATH, DEFAULT_5R_OVERLAY_PATH,
+    DEFAULT_4R_TEMPLATE_PATH, DEFAULT_4R_OVERLAY_PATH,
     SAVED_STRIPS_DIR, SAVED_5R_DIR, SAVED_4R_DIR, STRIP_WIDTH, STRIP_HEIGHT,
     FIVE_R_WIDTH, FIVE_R_HEIGHT, FOUR_R_WIDTH, FOUR_R_HEIGHT, TEMP_DIR
 )
-from core.strip_stitcher import build_photo_strip, build_5r_layout, build_4r_layout, batch_compile_folder
+from core.strip_stitcher import (
+    build_photo_strip, build_5r_layout, build_4r_layout,
+    batch_compile_folder, get_next_incrementing_filename
+)
 from core.image_processor import open_image_safely
 from ui.components.photo_slot_card import PhotoSlotCard
 from ui.components.photo_gallery import PhotoSourceGallery
@@ -45,8 +48,9 @@ class StripStudioView(QWidget):
         self.photo_rotations = [0, 0, 0]
         self.active_layout = LAYOUT_STRIP
         self._custom_templates = {LAYOUT_STRIP: None, LAYOUT_5R: None, LAYOUT_4R: None}
+        self._custom_overlays = {LAYOUT_5R: None, LAYOUT_4R: None}
         self.custom_template_path = DEFAULT_TEMPLATE_PATH
-        self.custom_4r_overlay_path = DEFAULT_4R_OVERLAY_PATH
+        self.custom_card_overlay_path = None
         
         # Debounce timer for smooth live rendering
         self.render_timer = QTimer(self)
@@ -183,23 +187,21 @@ class StripStudioView(QWidget):
         template_row.addWidget(self.template_dropdown, stretch=1)
         style_layout.addLayout(template_row)
 
-        # Row 3b: 4R Foreground Design Overlay (4R only)
-        self.overlay_4r_container = QWidget()
-        ov_row = QHBoxLayout(self.overlay_4r_container)
+        # Row 3b: Foreground Design Overlay (5R & 4R)
+        self.overlay_card_container = QWidget()
+        ov_row = QHBoxLayout(self.overlay_card_container)
         ov_row.setContentsMargins(0, 0, 0, 0)
         ov_row.setSpacing(6)
-        self.chk_4r_overlay = QCheckBox("4R Overlay:")
-        self.chk_4r_overlay.setChecked(True)
-        self.chk_4r_overlay.setStyleSheet("font-size: 11px; font-weight: 600; color: #94A3B8; min-width: 80px;")
-        self.chk_4r_overlay.toggled.connect(self.on_4r_overlay_toggled)
-        self.overlay_4r_dropdown = QComboBox()
-        self.overlay_4r_dropdown.addItem("Default (assets/overlay_4r.png)", DEFAULT_4R_OVERLAY_PATH)
-        self.overlay_4r_dropdown.addItem("Browse Custom Overlay...", "browse")
-        self.overlay_4r_dropdown.currentIndexChanged.connect(self.on_4r_overlay_changed)
-        ov_row.addWidget(self.chk_4r_overlay)
-        ov_row.addWidget(self.overlay_4r_dropdown, stretch=1)
-        self.overlay_4r_container.setVisible(False)
-        style_layout.addWidget(self.overlay_4r_container)
+        self.chk_card_overlay = QCheckBox("Overlay:")
+        self.chk_card_overlay.setChecked(True)
+        self.chk_card_overlay.setStyleSheet("font-size: 11px; font-weight: 600; color: #94A3B8; min-width: 80px;")
+        self.chk_card_overlay.toggled.connect(self.on_card_overlay_toggled)
+        self.overlay_card_dropdown = QComboBox()
+        self.overlay_card_dropdown.currentIndexChanged.connect(self.on_card_overlay_changed)
+        ov_row.addWidget(self.chk_card_overlay)
+        ov_row.addWidget(self.overlay_card_dropdown, stretch=1)
+        self.overlay_card_container.setVisible(False)
+        style_layout.addWidget(self.overlay_card_container)
 
         # Row 4: Footer Text
         text_row = QHBoxLayout()
@@ -352,10 +354,27 @@ class StripStudioView(QWidget):
         self.custom_template_path = self.template_dropdown.currentData()
         self.template_dropdown.blockSignals(False)
 
+    def _populate_overlay_dropdown(self, layout_mode: str):
+        self.overlay_card_dropdown.blockSignals(True)
+        self.overlay_card_dropdown.clear()
+        if layout_mode == LAYOUT_5R:
+            self.overlay_card_dropdown.addItem("Default (assets/overlay_5r.png)", DEFAULT_5R_OVERLAY_PATH)
+        elif layout_mode == LAYOUT_4R:
+            self.overlay_card_dropdown.addItem("Default (assets/overlay_4r.png)", DEFAULT_4R_OVERLAY_PATH)
+
+        custom_path = self._custom_overlays.get(layout_mode)
+        if custom_path and os.path.exists(custom_path):
+            self.overlay_card_dropdown.addItem(f"Custom ({os.path.basename(custom_path)})", custom_path)
+            self.overlay_card_dropdown.setCurrentIndex(1)
+        else:
+            self.overlay_card_dropdown.addItem("Browse Custom Overlay...", "browse")
+            self.overlay_card_dropdown.setCurrentIndex(0)
+        self.custom_card_overlay_path = self.overlay_card_dropdown.currentData()
+        self.overlay_card_dropdown.blockSignals(False)
+
     def on_layout_changed(self, layout_mode: str):
         self.active_layout = layout_mode
         is_card = layout_mode in (LAYOUT_5R, LAYOUT_4R)
-        is_4r = (layout_mode == LAYOUT_4R)
         card_tag = "5R" if layout_mode == LAYOUT_5R else "4R"
 
         slot_titles = (
@@ -370,44 +389,51 @@ class StripStudioView(QWidget):
 
         self.footer_input.setEnabled(not is_card)
         self.footer_input.setPlaceholderText(f"Disabled on {card_tag} (uses template artwork)" if is_card else "Optional event title or date")
-        self.overlay_4r_container.setVisible(is_4r)
-        self._sync_4r_overlay_ui()
+        self.overlay_card_container.setVisible(is_card)
+        if is_card:
+            self.chk_card_overlay.setText(f"{card_tag} Overlay:")
+            self._populate_overlay_dropdown(layout_mode)
+        self._sync_card_overlay_ui()
         self.btn_save_strip.setText(f"💾 SAVE {card_tag} PHOTO" if is_card else "💾 SAVE STRIP")
         self.schedule_render()
 
-    def _sync_4r_overlay_ui(self):
+    def _sync_card_overlay_ui(self):
+        is_card = self.active_layout in (LAYOUT_5R, LAYOUT_4R)
         is_minimalist = (self.custom_template_path == "")
-        self.chk_4r_overlay.setEnabled(not is_minimalist)
-        self.overlay_4r_dropdown.setEnabled((not is_minimalist) and self.chk_4r_overlay.isChecked())
+        self.chk_card_overlay.setEnabled(is_card and not is_minimalist)
+        self.overlay_card_dropdown.setEnabled(is_card and (not is_minimalist) and self.chk_card_overlay.isChecked())
 
-    def _get_active_4r_overlay(self) -> str:
-        if self.custom_template_path == "" or not self.chk_4r_overlay.isChecked():
+    def _get_active_card_overlay(self) -> str:
+        if self.active_layout not in (LAYOUT_5R, LAYOUT_4R):
             return None
-        return self.custom_4r_overlay_path
+        if self.custom_template_path == "" or not self.chk_card_overlay.isChecked():
+            return None
+        return self.custom_card_overlay_path
 
-    def on_4r_overlay_toggled(self, _checked: bool):
-        self._sync_4r_overlay_ui()
+    def on_card_overlay_toggled(self, _checked: bool):
+        self._sync_card_overlay_ui()
         self.schedule_render()
 
-    def on_4r_overlay_changed(self, index: int):
-        selected_data = self.overlay_4r_dropdown.currentData()
+    def on_card_overlay_changed(self, index: int):
+        selected_data = self.overlay_card_dropdown.currentData()
         if selected_data == "browse":
             file_path, _ = QFileDialog.getOpenFileName(
-                self, "Select 4R Foreground Design PNG", "", "PNG Images (*.png);;Images (*.png *.jpg *.jpeg)"
+                self, "Select Foreground Design PNG", "", "PNG Images (*.png);;Images (*.png *.jpg *.jpeg)"
             )
             if file_path:
-                self.custom_4r_overlay_path = file_path
-                self.overlay_4r_dropdown.blockSignals(True)
-                self.overlay_4r_dropdown.setItemText(index, f"Custom ({os.path.basename(file_path)})")
-                self.overlay_4r_dropdown.setItemData(index, file_path)
-                self.overlay_4r_dropdown.blockSignals(False)
+                self.custom_card_overlay_path = file_path
+                self._custom_overlays[self.active_layout] = file_path
+                self.overlay_card_dropdown.blockSignals(True)
+                self.overlay_card_dropdown.setItemText(index, f"Custom ({os.path.basename(file_path)})")
+                self.overlay_card_dropdown.setItemData(index, file_path)
+                self.overlay_card_dropdown.blockSignals(False)
             else:
-                self.overlay_4r_dropdown.blockSignals(True)
-                self.overlay_4r_dropdown.setCurrentIndex(0)
-                self.overlay_4r_dropdown.blockSignals(False)
-                self.custom_4r_overlay_path = self.overlay_4r_dropdown.currentData()
+                self.overlay_card_dropdown.blockSignals(True)
+                self.overlay_card_dropdown.setCurrentIndex(0)
+                self.overlay_card_dropdown.blockSignals(False)
+                self.custom_card_overlay_path = self.overlay_card_dropdown.currentData()
         else:
-            self.custom_4r_overlay_path = selected_data
+            self.custom_card_overlay_path = selected_data
         self.schedule_render()
 
     def on_template_changed(self, index: int):
@@ -426,7 +452,7 @@ class StripStudioView(QWidget):
                 self.custom_template_path = self.template_dropdown.currentData()
         else:
             self.custom_template_path = selected_data
-        self._sync_4r_overlay_ui()
+        self._sync_card_overlay_ui()
         self.schedule_render()
 
     def _update_button_states(self):
@@ -467,6 +493,7 @@ class StripStudioView(QWidget):
                     template_path=template,
                     filter_name=filter_name,
                     fit_mode=fit_mode,
+                    overlay_path=self._get_active_card_overlay(),
                 )
                 self.preview_canvas.set_pil_image(rendered, f"Live Render: {FIVE_R_WIDTH}×{FIVE_R_HEIGHT} px (5R @ 300 DPI)")
             elif self.active_layout == LAYOUT_4R:
@@ -475,7 +502,7 @@ class StripStudioView(QWidget):
                     template_path=template,
                     filter_name=filter_name,
                     fit_mode=fit_mode,
-                    overlay_path=self._get_active_4r_overlay(),
+                    overlay_path=self._get_active_card_overlay(),
                 )
                 self.preview_canvas.set_pil_image(rendered, f"Live Render: {FOUR_R_WIDTH}×{FOUR_R_HEIGHT} px (4R @ 300 DPI)")
             else:
@@ -508,23 +535,22 @@ class StripStudioView(QWidget):
         try:
             if self.active_layout == LAYOUT_5R:
                 os.makedirs(SAVED_5R_DIR, exist_ok=True)
-                count = len(os.listdir(SAVED_5R_DIR)) + 1
-                filename = f"5r_studio_{timestamp}_{count}.png"
+                filename = get_next_incrementing_filename(SAVED_5R_DIR, "5r")
                 build_5r_layout(
                     photo_sources=valid_sources,
                     template_path=template,
                     filter_name=filter_name,
                     fit_mode=fit_mode,
                     output_filename=filename,
-                    output_dir=SAVED_5R_DIR
+                    output_dir=SAVED_5R_DIR,
+                    overlay_path=self._get_active_card_overlay(),
                 )
                 saved_path = os.path.join(SAVED_5R_DIR, filename)
                 self.fiveRCreated.emit(saved_path)
                 return saved_path
             elif self.active_layout == LAYOUT_4R:
                 os.makedirs(SAVED_4R_DIR, exist_ok=True)
-                count = len(os.listdir(SAVED_4R_DIR)) + 1
-                filename = f"4r_studio_{timestamp}_{count}.png"
+                filename = get_next_incrementing_filename(SAVED_4R_DIR, "4r")
                 build_4r_layout(
                     photo_sources=valid_sources,
                     template_path=template,
@@ -532,7 +558,7 @@ class StripStudioView(QWidget):
                     fit_mode=fit_mode,
                     output_filename=filename,
                     output_dir=SAVED_4R_DIR,
-                    overlay_path=self._get_active_4r_overlay(),
+                    overlay_path=self._get_active_card_overlay(),
                 )
                 saved_path = os.path.join(SAVED_4R_DIR, filename)
                 self.fourRCreated.emit(saved_path)

@@ -8,6 +8,7 @@ a = Analysis(
         ('assets/template.png', 'assets'),
         ('assets/template-1.png', 'assets'),
         ('assets/template_5r.png', 'assets'),
+        ('assets/overlay_5r.png', 'assets'),
         ('assets/template_4r.png', 'assets'),
         ('assets/overlay_4r.png', 'assets'),
     ],

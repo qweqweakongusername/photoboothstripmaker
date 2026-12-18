@@ -1,4 +1,5 @@
 import os
+import re
 import glob
 from datetime import datetime
 from PIL import Image
@@ -16,6 +17,7 @@ from config.settings import (
     FIVE_R_HEIGHT,
     FIVE_R_PHOTO_SLOTS,
     DEFAULT_5R_TEMPLATE_PATH,
+    DEFAULT_5R_OVERLAY_PATH,
     SAVED_5R_DIR,
     FOUR_R_WIDTH,
     FOUR_R_HEIGHT,
@@ -24,6 +26,24 @@ from config.settings import (
     DEFAULT_4R_OVERLAY_PATH,
     SAVED_4R_DIR,
 )
+
+def get_next_incrementing_filename(output_dir: str, prefix: str, ext: str = ".png") -> str:
+    """Return the next unused incrementing filename like '4r_1.png' or '5r_1.png' in output_dir."""
+    os.makedirs(output_dir, exist_ok=True)
+    pattern = re.compile(rf"^{re.escape(prefix)}_(\d+){re.escape(ext)}$", re.IGNORECASE)
+    max_idx = 0
+    try:
+        for name in os.listdir(output_dir):
+            match = pattern.match(name)
+            if match:
+                max_idx = max(max_idx, int(match.group(1)))
+    except OSError:
+        pass
+
+    next_idx = max_idx + 1
+    while os.path.exists(os.path.join(output_dir, f"{prefix}_{next_idx}{ext}")):
+        next_idx += 1
+    return f"{prefix}_{next_idx}{ext}"
 from core.image_processor import (
     open_image_safely,
     fit_image_to_box,
@@ -172,12 +192,14 @@ def build_5r_layout(
     filter_name: str = "Original",
     fit_mode: str = "Fit (Whole Image Visible)",
     output_filename: Optional[str] = None,
-    output_dir: Optional[str] = None
+    output_dir: Optional[str] = None,
+    overlay_path: Optional[str] = DEFAULT_5R_OVERLAY_PATH
 ) -> Image.Image:
     """
     Builds a standalone 5R landscape layout (2100x1500 @ 300 DPI) from up to 3 photos.
     Uses 3 strictly 3:2 slots (Top Large, Bottom-Left, Bottom-Right) and supports
-    both opaque background templates and transparent PNG overlays (e.g. assets/template_5r.png).
+    both opaque background templates and transparent PNG overlays (e.g. assets/template_5r.png),
+    plus an optional 5R foreground design overlay (e.g. assets/overlay_5r.png).
     """
     return _render_layout(
         photo_sources=photo_sources,
@@ -193,6 +215,7 @@ def build_5r_layout(
         output_dir=output_dir,
         default_output_dir=SAVED_5R_DIR,
         dpi=(300, 300),
+        foreground_overlay_path=overlay_path,
     )
 
 def build_4r_layout(

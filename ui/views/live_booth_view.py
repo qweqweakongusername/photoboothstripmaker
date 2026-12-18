@@ -23,6 +23,7 @@ from config.settings import (
     DEFAULT_WATCH_DIR,
     DEFAULT_TEMPLATE_PATH,
     DEFAULT_5R_TEMPLATE_PATH,
+    DEFAULT_5R_OVERLAY_PATH,
     DEFAULT_4R_TEMPLATE_PATH,
     DEFAULT_4R_OVERLAY_PATH,
     SAVED_STRIPS_DIR,
@@ -280,6 +281,7 @@ class LiveBoothView(QWidget):
         self.session_ctrl = BoothSessionController(self)
         self.folder_watcher = FolderWatcherThread(watch_dir=DEFAULT_WATCH_DIR, parent=self)
         self._custom_templates = {LAYOUT_STRIP: None, LAYOUT_5R: None, LAYOUT_4R: None}
+        self._custom_overlays = {LAYOUT_5R: None, LAYOUT_4R: None}
 
         self.setup_ui()
         self.connect_signals()
@@ -456,23 +458,21 @@ class LiveBoothView(QWidget):
         tpl_row.addWidget(self.style_template, stretch=1)
         style_layout.addLayout(tpl_row)
 
-        # 4R Foreground Overlay (4R only)
-        self.overlay_4r_container = QWidget()
-        ov_row = QHBoxLayout(self.overlay_4r_container)
+        # Foreground Design Overlay (5R & 4R)
+        self.overlay_card_container = QWidget()
+        ov_row = QHBoxLayout(self.overlay_card_container)
         ov_row.setContentsMargins(0, 0, 0, 0)
         ov_row.setSpacing(6)
-        self.chk_4r_overlay = QCheckBox("4R Design:")
-        self.chk_4r_overlay.setChecked(True)
-        self.chk_4r_overlay.setStyleSheet("font-size: 11px; color: #94A3B8; min-width: 60px;")
-        self.chk_4r_overlay.toggled.connect(self.on_4r_overlay_changed)
-        self.style_4r_overlay = QComboBox()
-        self.style_4r_overlay.addItem("Default (assets/overlay_4r.png)", DEFAULT_4R_OVERLAY_PATH)
-        self.style_4r_overlay.addItem("Browse Custom Overlay...", "browse")
-        self.style_4r_overlay.currentIndexChanged.connect(self.on_4r_overlay_dropdown_changed)
-        ov_row.addWidget(self.chk_4r_overlay)
-        ov_row.addWidget(self.style_4r_overlay, stretch=1)
-        self.overlay_4r_container.setVisible(False)
-        style_layout.addWidget(self.overlay_4r_container)
+        self.chk_card_overlay = QCheckBox("Design:")
+        self.chk_card_overlay.setChecked(True)
+        self.chk_card_overlay.setStyleSheet("font-size: 11px; color: #94A3B8; min-width: 60px;")
+        self.chk_card_overlay.toggled.connect(self.on_card_overlay_changed)
+        self.style_card_overlay = QComboBox()
+        self.style_card_overlay.currentIndexChanged.connect(self.on_card_overlay_dropdown_changed)
+        ov_row.addWidget(self.chk_card_overlay)
+        ov_row.addWidget(self.style_card_overlay, stretch=1)
+        self.overlay_card_container.setVisible(False)
+        style_layout.addWidget(self.overlay_card_container)
 
         # Filter
         f_row = QHBoxLayout()
@@ -577,6 +577,23 @@ class LiveBoothView(QWidget):
             self.style_template.setCurrentIndex(0)
         self.style_template.blockSignals(False)
 
+    def _populate_overlay_dropdown(self, layout_mode: str):
+        self.style_card_overlay.blockSignals(True)
+        self.style_card_overlay.clear()
+        if layout_mode == LAYOUT_5R:
+            self.style_card_overlay.addItem("Default (assets/overlay_5r.png)", DEFAULT_5R_OVERLAY_PATH)
+        elif layout_mode == LAYOUT_4R:
+            self.style_card_overlay.addItem("Default (assets/overlay_4r.png)", DEFAULT_4R_OVERLAY_PATH)
+
+        custom_path = self._custom_overlays.get(layout_mode)
+        if custom_path and os.path.exists(custom_path):
+            self.style_card_overlay.addItem(f"Custom ({os.path.basename(custom_path)})", custom_path)
+            self.style_card_overlay.setCurrentIndex(1)
+        else:
+            self.style_card_overlay.addItem("Browse Custom Overlay...", "browse")
+            self.style_card_overlay.setCurrentIndex(0)
+        self.style_card_overlay.blockSignals(False)
+
     def on_layout_mode_changed(self, layout_mode: str):
         self.session_ctrl.set_layout_mode(layout_mode)
         self.canvas.set_layout_mode(layout_mode)
@@ -584,12 +601,14 @@ class LiveBoothView(QWidget):
         self.session_ctrl.set_template(self.style_template.currentData())
 
         is_card = layout_mode in (LAYOUT_5R, LAYOUT_4R)
-        is_4r = (layout_mode == LAYOUT_4R)
         card_tag = "5R" if layout_mode == LAYOUT_5R else "4R"
         self.style_footer.setEnabled(not is_card)
         self.style_footer.setPlaceholderText(f"Disabled on {card_tag} (uses template artwork)" if is_card else "Event Name / Date")
-        self.overlay_4r_container.setVisible(is_4r)
-        self._sync_4r_overlay_state()
+        self.overlay_card_container.setVisible(is_card)
+        if is_card:
+            self.chk_card_overlay.setText(f"{card_tag} Design:")
+            self._populate_overlay_dropdown(layout_mode)
+        self._sync_card_overlay_state()
 
         badge_tips = (
             ["Shot 1 • Top Large", "Shot 2 • Bottom-Left", "Shot 3 • Bottom-Right"]
@@ -599,34 +618,39 @@ class LiveBoothView(QWidget):
         for badge, tip in zip(self.badges, badge_tips):
             badge.setToolTip(tip)
 
-    def _sync_4r_overlay_state(self):
+    def _sync_card_overlay_state(self):
+        layout_mode = self.style_layout_mode.currentText()
+        is_card = layout_mode in (LAYOUT_5R, LAYOUT_4R)
         is_minimalist = (self.style_template.currentData() == "")
-        self.chk_4r_overlay.setEnabled(not is_minimalist)
-        self.style_4r_overlay.setEnabled((not is_minimalist) and self.chk_4r_overlay.isChecked())
-        ov_path = self.style_4r_overlay.currentData()
-        if ov_path == "browse":
-            ov_path = DEFAULT_4R_OVERLAY_PATH
-        self.session_ctrl.set_4r_overlay((not is_minimalist) and self.chk_4r_overlay.isChecked(), ov_path)
+        self.chk_card_overlay.setEnabled(is_card and not is_minimalist)
+        self.style_card_overlay.setEnabled(is_card and (not is_minimalist) and self.chk_card_overlay.isChecked())
+        default_ov = DEFAULT_5R_OVERLAY_PATH if layout_mode == LAYOUT_5R else DEFAULT_4R_OVERLAY_PATH
+        ov_path = self.style_card_overlay.currentData()
+        if not ov_path or ov_path == "browse":
+            ov_path = default_ov
+        self.session_ctrl.set_card_overlay(is_card and (not is_minimalist) and self.chk_card_overlay.isChecked(), ov_path)
 
-    def on_4r_overlay_changed(self, _checked: bool):
-        self._sync_4r_overlay_state()
+    def on_card_overlay_changed(self, _checked: bool):
+        self._sync_card_overlay_state()
 
-    def on_4r_overlay_dropdown_changed(self, index: int):
-        selected_data = self.style_4r_overlay.currentData()
+    def on_card_overlay_dropdown_changed(self, index: int):
+        selected_data = self.style_card_overlay.currentData()
+        layout_mode = self.style_layout_mode.currentText()
         if selected_data == "browse":
             file_path, _ = QFileDialog.getOpenFileName(
-                self, "Select 4R Foreground Design PNG", "", "PNG Images (*.png);;Images (*.png *.jpg *.jpeg)"
+                self, "Select Foreground Design PNG", "", "PNG Images (*.png);;Images (*.png *.jpg *.jpeg)"
             )
             if file_path:
-                self.style_4r_overlay.blockSignals(True)
-                self.style_4r_overlay.setItemText(index, f"Custom ({os.path.basename(file_path)})")
-                self.style_4r_overlay.setItemData(index, file_path)
-                self.style_4r_overlay.blockSignals(False)
+                self._custom_overlays[layout_mode] = file_path
+                self.style_card_overlay.blockSignals(True)
+                self.style_card_overlay.setItemText(index, f"Custom ({os.path.basename(file_path)})")
+                self.style_card_overlay.setItemData(index, file_path)
+                self.style_card_overlay.blockSignals(False)
             else:
-                self.style_4r_overlay.blockSignals(True)
-                self.style_4r_overlay.setCurrentIndex(0)
-                self.style_4r_overlay.blockSignals(False)
-        self._sync_4r_overlay_state()
+                self.style_card_overlay.blockSignals(True)
+                self.style_card_overlay.setCurrentIndex(0)
+                self.style_card_overlay.blockSignals(False)
+        self._sync_card_overlay_state()
 
     def on_template_changed(self, index: int):
         selected_data = self.style_template.currentData()
@@ -645,7 +669,7 @@ class LiveBoothView(QWidget):
                 self.session_ctrl.set_template(self.style_template.currentData())
         else:
             self.session_ctrl.set_template(selected_data)
-        self._sync_4r_overlay_state()
+        self._sync_card_overlay_state()
 
     def choose_watch_folder(self):
         new_dir = QFileDialog.getExistingDirectory(self, "Select Sony Remote Save Destination", self.folder_watcher.watch_dir)
