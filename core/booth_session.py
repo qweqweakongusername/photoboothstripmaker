@@ -11,14 +11,17 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal, QThread
 from config.settings import (
     SAVED_STRIPS_DIR,
     SAVED_5R_DIR,
+    SAVED_4R_DIR,
     DEFAULT_TEMPLATE_PATH,
     DEFAULT_5R_TEMPLATE_PATH,
+    DEFAULT_4R_TEMPLATE_PATH,
     LAYOUT_STRIP,
     LAYOUT_5R,
+    LAYOUT_4R,
     REQUIRED_PHOTOS_PER_STRIP,
     AUTO_RESET_DELAY_SECONDS
 )
-from core.strip_stitcher import build_photo_strip, build_5r_layout
+from core.strip_stitcher import build_photo_strip, build_5r_layout, build_4r_layout
 
 class StripWorkerThread(QThread):
     """Worker thread that executes strip or 5R layout stitching in the background."""
@@ -54,6 +57,17 @@ class StripWorkerThread(QThread):
                 filename = f"5r_camera_{timestamp}.png"
                 saved_path = os.path.join(self.output_dir, filename)
                 build_5r_layout(
+                    photo_sources=self.photo_paths,
+                    template_path=self.template_path,
+                    filter_name=self.filter_name,
+                    fit_mode=self.fit_mode,
+                    output_filename=filename,
+                    output_dir=self.output_dir
+                )
+            elif self.layout_mode == LAYOUT_4R:
+                filename = f"4r_camera_{timestamp}.png"
+                saved_path = os.path.join(self.output_dir, filename)
+                build_4r_layout(
                     photo_sources=self.photo_paths,
                     template_path=self.template_path,
                     filter_name=self.filter_name,
@@ -118,6 +132,9 @@ class BoothSessionController(QObject):
         if layout_mode == LAYOUT_5R:
             self.output_dir = SAVED_5R_DIR
             self.template_path = DEFAULT_5R_TEMPLATE_PATH
+        elif layout_mode == LAYOUT_4R:
+            self.output_dir = SAVED_4R_DIR
+            self.template_path = DEFAULT_4R_TEMPLATE_PATH
         else:
             self.output_dir = SAVED_STRIPS_DIR
             self.template_path = DEFAULT_TEMPLATE_PATH
@@ -156,11 +173,17 @@ class BoothSessionController(QObject):
         if len(self.current_photos) >= self.required_photos:
             self._trigger_strip_build()
 
+    def _layout_display_name(self, capitalize: bool = False) -> str:
+        if self.layout_mode == LAYOUT_5R:
+            return "5R photo" if not capitalize else "5R photo"
+        if self.layout_mode == LAYOUT_4R:
+            return "4R photo" if not capitalize else "4R photo"
+        return "Strip" if capitalize else "photo strip"
+
     def _trigger_strip_build(self):
         self._is_stitching = True
         self.stripBuildingStarted.emit()
-        label = "5R photo" if self.layout_mode == LAYOUT_5R else "photo strip"
-        self.statusMessage.emit(f"✨ Creating {label}...")
+        self.statusMessage.emit(f"✨ Creating {self._layout_display_name()}...")
 
         self._stitch_worker = StripWorkerThread(
             photo_paths=self.current_photos,
@@ -179,8 +202,7 @@ class BoothSessionController(QObject):
     def _on_strip_finished(self, saved_strip_path: str):
         self._is_stitching = False
         self.stripCompleted.emit(saved_strip_path)
-        label = "5R photo" if self.layout_mode == LAYOUT_5R else "Strip"
-        self.statusMessage.emit(f"{label} saved! Ready for next session in {self.auto_reset_delay}s")
+        self.statusMessage.emit(f"{self._layout_display_name(capitalize=True)} saved! Ready for next session in {self.auto_reset_delay}s")
 
         self._countdown_seconds = self.auto_reset_delay
         self.countdownTick.emit(self._countdown_seconds)

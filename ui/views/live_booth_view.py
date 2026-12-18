@@ -23,13 +23,16 @@ from config.settings import (
     DEFAULT_WATCH_DIR,
     DEFAULT_TEMPLATE_PATH,
     DEFAULT_5R_TEMPLATE_PATH,
+    DEFAULT_4R_TEMPLATE_PATH,
     SAVED_STRIPS_DIR,
     SAVED_5R_DIR,
+    SAVED_4R_DIR,
     AVAILABLE_FILTERS,
     AVAILABLE_FIT_MODES,
     AVAILABLE_LAYOUTS,
     LAYOUT_STRIP,
     LAYOUT_5R,
+    LAYOUT_4R,
 )
 from core.folder_watcher import FolderWatcherThread
 from core.booth_session import BoothSessionController
@@ -69,6 +72,8 @@ class PhotoboothStageCanvas(QLabel):
     def _layout_labels(self):
         if self.active_layout == LAYOUT_5R:
             return "5R photo", "saved_5r/", "5R PHOTO COMPLETE!"
+        if self.active_layout == LAYOUT_4R:
+            return "4R photo", "saved_4r/", "4R PHOTO COMPLETE!"
         return "photo strip", "saved_strips/", "PHOTO STRIP COMPLETE!"
 
     def show_photo_preview(self, photo_path: str, shot_index: int, total_shots: int = 3):
@@ -266,13 +271,14 @@ class LiveBoothView(QWidget):
     """
     stripCreated = pyqtSignal(str)
     fiveRCreated = pyqtSignal(str)
+    fourRCreated = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
 
         self.session_ctrl = BoothSessionController(self)
         self.folder_watcher = FolderWatcherThread(watch_dir=DEFAULT_WATCH_DIR, parent=self)
-        self._custom_templates = {LAYOUT_STRIP: None, LAYOUT_5R: None}
+        self._custom_templates = {LAYOUT_STRIP: None, LAYOUT_5R: None, LAYOUT_4R: None}
 
         self.setup_ui()
         self.connect_signals()
@@ -537,6 +543,8 @@ class LiveBoothView(QWidget):
         self.style_template.clear()
         if layout_mode == LAYOUT_5R:
             self.style_template.addItem("Default (assets/template_5r.png)", DEFAULT_5R_TEMPLATE_PATH)
+        elif layout_mode == LAYOUT_4R:
+            self.style_template.addItem("Default (assets/template_4r.png)", DEFAULT_4R_TEMPLATE_PATH)
         else:
             self.style_template.addItem("Default (assets/template.png)", DEFAULT_TEMPLATE_PATH)
         self.style_template.addItem("Minimalist White (No Frame)", "")
@@ -556,13 +564,14 @@ class LiveBoothView(QWidget):
         self._populate_template_dropdown(layout_mode)
         self.session_ctrl.set_template(self.style_template.currentData())
 
-        is_5r = (layout_mode == LAYOUT_5R)
-        self.style_footer.setEnabled(not is_5r)
-        self.style_footer.setPlaceholderText("Disabled on 5R (uses template artwork)" if is_5r else "Event Name / Date")
+        is_card = layout_mode in (LAYOUT_5R, LAYOUT_4R)
+        card_tag = "5R" if layout_mode == LAYOUT_5R else "4R"
+        self.style_footer.setEnabled(not is_card)
+        self.style_footer.setPlaceholderText(f"Disabled on {card_tag} (uses template artwork)" if is_card else "Event Name / Date")
 
         badge_tips = (
             ["Shot 1 • Top Large", "Shot 2 • Bottom-Left", "Shot 3 • Bottom-Right"]
-            if is_5r else
+            if is_card else
             ["Shot 1 • Top", "Shot 2 • Middle", "Shot 3 • Bottom"]
         )
         for badge, tip in zip(self.badges, badge_tips):
@@ -599,7 +608,7 @@ class LiveBoothView(QWidget):
             self.canvas.show_photo_preview(photo_path, slot_idx, 3)
 
     def on_session_progress(self, current: int, total: int):
-        target_name = "5R photo" if self.session_ctrl.layout_mode == LAYOUT_5R else "photo strip"
+        target_name = self.session_ctrl._layout_display_name()
         if current == 0:
             self.session_subtitle.setText(f"Ready for Photo 1 of {total} (Press Camera Shutter)")
             self.session_subtitle.setStyleSheet("font-size: 12px; font-weight: 600; color: #38BDF8;")
@@ -624,12 +633,19 @@ class LiveBoothView(QWidget):
         self.canvas.show_completed_strip(output_path, 4)
         if self.session_ctrl.layout_mode == LAYOUT_5R:
             self.fiveRCreated.emit(output_path)
+        elif self.session_ctrl.layout_mode == LAYOUT_4R:
+            self.fourRCreated.emit(output_path)
         else:
             self.stripCreated.emit(output_path)
 
     def on_countdown_tick(self, seconds_left: int):
         if seconds_left > 0:
-            done_lbl = "5R complete" if self.session_ctrl.layout_mode == LAYOUT_5R else "Strip complete"
+            if self.session_ctrl.layout_mode == LAYOUT_5R:
+                done_lbl = "5R complete"
+            elif self.session_ctrl.layout_mode == LAYOUT_4R:
+                done_lbl = "4R complete"
+            else:
+                done_lbl = "Strip complete"
             self.session_subtitle.setText(f"✓ {done_lbl}! Next session starts in {seconds_left}s...")
             self.session_subtitle.setStyleSheet("font-size: 12px; font-weight: 800; color: #10B981;")
             self.canvas.update_countdown(seconds_left)

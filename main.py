@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QIcon, QKeySequence, QShortcut
 
-from config.settings import SAVED_STRIPS_DIR, SAVED_5R_DIR, A4_HISTORY_DIR, ASSETS_DIR, TEMP_DIR
+from config.settings import SAVED_STRIPS_DIR, SAVED_5R_DIR, SAVED_4R_DIR, A4_HISTORY_DIR, ASSETS_DIR, TEMP_DIR
 from ui.styles import DARK_THEME_QSS
 from ui.views.live_booth_view import LiveBoothView
 from ui.views.strip_studio_view import StripStudioView
@@ -27,7 +27,7 @@ class PhotoBoothStudioApp(QMainWindow):
         self.resize(1440, 860)
 
         # Setup runtime folders
-        for folder in [SAVED_STRIPS_DIR, SAVED_5R_DIR, A4_HISTORY_DIR, TEMP_DIR, ASSETS_DIR]:
+        for folder in [SAVED_STRIPS_DIR, SAVED_5R_DIR, SAVED_4R_DIR, A4_HISTORY_DIR, TEMP_DIR, ASSETS_DIR]:
             os.makedirs(folder, exist_ok=True)
 
         self.setup_ui()
@@ -68,7 +68,7 @@ class PhotoBoothStudioApp(QMainWindow):
             }
         """)
         self.setStatusBar(self.status_bar)
-        self.status_bar.showMessage("Ready • Sony A6400 Booth | Strip: 817×1744 px | 5R: 2100×1500 px | A4: 2480×3508 px (300 DPI)")
+        self.status_bar.showMessage("Ready • Sony A6400 Booth | Strip: 817×1744 | 5R: 2100×1500 | 4R: 1800×1200 | A4: 2480×3508 px")
 
         # Floating Toast Notification
         self.toast = ToastNotification(self)
@@ -76,8 +76,10 @@ class PhotoBoothStudioApp(QMainWindow):
         # Connect inter-tab signals
         self.tab_live.stripCreated.connect(self._on_strip_created)
         self.tab_live.fiveRCreated.connect(self._on_5r_created)
+        self.tab_live.fourRCreated.connect(self._on_4r_created)
         self.tab_studio.stripCreated.connect(self._on_strip_created)
         self.tab_studio.fiveRCreated.connect(self._on_5r_created)
+        self.tab_studio.fourRCreated.connect(self._on_4r_created)
         self.tab_print.statusMessage.connect(self._show_toast_message)
         self.tabs.currentChanged.connect(self._on_tab_switched)
 
@@ -111,6 +113,11 @@ class PhotoBoothStudioApp(QMainWindow):
         filename = os.path.basename(file_path)
         self.toast.show_message(f"5R Photo saved: {filename}", False, 2500)
         self.status_bar.showMessage(f"Saved 5R: {file_path}", 5000)
+
+    def _on_4r_created(self, file_path: str):
+        filename = os.path.basename(file_path)
+        self.toast.show_message(f"4R Photo saved: {filename}", False, 2500)
+        self.status_bar.showMessage(f"Saved 4R: {file_path}", 5000)
 
     def _show_toast_message(self, message: str, is_error: bool):
         self.toast.show_message(message, is_error)

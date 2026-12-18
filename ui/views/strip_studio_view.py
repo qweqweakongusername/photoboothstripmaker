@@ -10,11 +10,12 @@ from PyQt6.QtGui import QDragEnterEvent, QDropEvent
 
 from config.settings import (
     AVAILABLE_FILTERS, AVAILABLE_FIT_MODES, AVAILABLE_LAYOUTS,
-    LAYOUT_STRIP, LAYOUT_5R, DEFAULT_TEMPLATE_PATH, DEFAULT_5R_TEMPLATE_PATH,
-    SAVED_STRIPS_DIR, SAVED_5R_DIR, STRIP_WIDTH, STRIP_HEIGHT,
-    FIVE_R_WIDTH, FIVE_R_HEIGHT, TEMP_DIR
+    LAYOUT_STRIP, LAYOUT_5R, LAYOUT_4R,
+    DEFAULT_TEMPLATE_PATH, DEFAULT_5R_TEMPLATE_PATH, DEFAULT_4R_TEMPLATE_PATH,
+    SAVED_STRIPS_DIR, SAVED_5R_DIR, SAVED_4R_DIR, STRIP_WIDTH, STRIP_HEIGHT,
+    FIVE_R_WIDTH, FIVE_R_HEIGHT, FOUR_R_WIDTH, FOUR_R_HEIGHT, TEMP_DIR
 )
-from core.strip_stitcher import build_photo_strip, build_5r_layout, batch_compile_folder
+from core.strip_stitcher import build_photo_strip, build_5r_layout, build_4r_layout, batch_compile_folder
 from core.image_processor import open_image_safely
 from ui.components.photo_slot_card import PhotoSlotCard
 from ui.components.photo_gallery import PhotoSourceGallery
@@ -32,6 +33,7 @@ class StripStudioView(QWidget):
     """
     stripCreated = pyqtSignal(str)   # Emits path of newly created strip
     fiveRCreated = pyqtSignal(str)   # Emits path of newly created 5R photo
+    fourRCreated = pyqtSignal(str)   # Emits path of newly created 4R photo
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -40,7 +42,7 @@ class StripStudioView(QWidget):
         self.photo_paths = [None, None, None]
         self.photo_rotations = [0, 0, 0]
         self.active_layout = LAYOUT_STRIP
-        self._custom_templates = {LAYOUT_STRIP: None, LAYOUT_5R: None}
+        self._custom_templates = {LAYOUT_STRIP: None, LAYOUT_5R: None, LAYOUT_4R: None}
         self.custom_template_path = DEFAULT_TEMPLATE_PATH
         
         # Debounce timer for smooth live rendering
@@ -313,6 +315,8 @@ class StripStudioView(QWidget):
         self.template_dropdown.clear()
         if layout_mode == LAYOUT_5R:
             self.template_dropdown.addItem("Default (assets/template_5r.png)", DEFAULT_5R_TEMPLATE_PATH)
+        elif layout_mode == LAYOUT_4R:
+            self.template_dropdown.addItem("Default (assets/template_4r.png)", DEFAULT_4R_TEMPLATE_PATH)
         else:
             self.template_dropdown.addItem("Default (assets/template.png)", DEFAULT_TEMPLATE_PATH)
         self.template_dropdown.addItem("Minimalist White (No Frame)", "")
@@ -329,11 +333,12 @@ class StripStudioView(QWidget):
 
     def on_layout_changed(self, layout_mode: str):
         self.active_layout = layout_mode
-        is_5r = (layout_mode == LAYOUT_5R)
+        is_card = layout_mode in (LAYOUT_5R, LAYOUT_4R)
+        card_tag = "5R" if layout_mode == LAYOUT_5R else "4R"
 
         slot_titles = (
             ["SLOT 1 • TOP LARGE", "SLOT 2 • BOTTOM-LEFT", "SLOT 3 • BOTTOM-RIGHT"]
-            if is_5r else
+            if is_card else
             ["SLOT 1 • TOP", "SLOT 2 • MIDDLE", "SLOT 3 • BOTTOM"]
         )
         for card, title in zip(self.slot_cards, slot_titles):
@@ -341,9 +346,9 @@ class StripStudioView(QWidget):
 
         self._populate_template_dropdown(layout_mode)
 
-        self.footer_input.setEnabled(not is_5r)
-        self.footer_input.setPlaceholderText("Disabled on 5R (uses template artwork)" if is_5r else "Optional event title or date")
-        self.btn_save_strip.setText("💾 SAVE 5R PHOTO" if is_5r else "💾 SAVE STRIP")
+        self.footer_input.setEnabled(not is_card)
+        self.footer_input.setPlaceholderText(f"Disabled on {card_tag} (uses template artwork)" if is_card else "Optional event title or date")
+        self.btn_save_strip.setText(f"💾 SAVE {card_tag} PHOTO" if is_card else "💾 SAVE STRIP")
         self.schedule_render()
 
     def on_template_changed(self, index: int):
@@ -404,6 +409,14 @@ class StripStudioView(QWidget):
                     fit_mode=fit_mode,
                 )
                 self.preview_canvas.set_pil_image(rendered, f"Live Render: {FIVE_R_WIDTH}×{FIVE_R_HEIGHT} px (5R @ 300 DPI)")
+            elif self.active_layout == LAYOUT_4R:
+                rendered = build_4r_layout(
+                    photo_sources=sources,
+                    template_path=template,
+                    filter_name=filter_name,
+                    fit_mode=fit_mode,
+                )
+                self.preview_canvas.set_pil_image(rendered, f"Live Render: {FOUR_R_WIDTH}×{FOUR_R_HEIGHT} px (4R @ 300 DPI)")
             else:
                 rendered_strip = build_photo_strip(
                     photo_sources=sources,
@@ -446,6 +459,21 @@ class StripStudioView(QWidget):
                 )
                 saved_path = os.path.join(SAVED_5R_DIR, filename)
                 self.fiveRCreated.emit(saved_path)
+                return saved_path
+            elif self.active_layout == LAYOUT_4R:
+                os.makedirs(SAVED_4R_DIR, exist_ok=True)
+                count = len(os.listdir(SAVED_4R_DIR)) + 1
+                filename = f"4r_studio_{timestamp}_{count}.png"
+                build_4r_layout(
+                    photo_sources=valid_sources,
+                    template_path=template,
+                    filter_name=filter_name,
+                    fit_mode=fit_mode,
+                    output_filename=filename,
+                    output_dir=SAVED_4R_DIR
+                )
+                saved_path = os.path.join(SAVED_4R_DIR, filename)
+                self.fourRCreated.emit(saved_path)
                 return saved_path
             else:
                 os.makedirs(SAVED_STRIPS_DIR, exist_ok=True)

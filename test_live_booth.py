@@ -9,9 +9,9 @@ from PyQt6.QtWidgets import QApplication
 from PyQt6.QtCore import QTimer
 
 from config.settings import (
-    TEMP_DIR, SAVED_STRIPS_DIR, SAVED_5R_DIR,
-    STRIP_WIDTH, STRIP_HEIGHT, FIVE_R_WIDTH, FIVE_R_HEIGHT,
-    LAYOUT_STRIP, LAYOUT_5R
+    TEMP_DIR, SAVED_STRIPS_DIR, SAVED_5R_DIR, SAVED_4R_DIR,
+    STRIP_WIDTH, STRIP_HEIGHT, FIVE_R_WIDTH, FIVE_R_HEIGHT, FOUR_R_WIDTH, FOUR_R_HEIGHT,
+    LAYOUT_STRIP, LAYOUT_5R, LAYOUT_4R
 )
 from core.camera_stream import get_available_cameras
 from core.folder_watcher import FolderWatcherThread
@@ -143,6 +143,67 @@ def test_5r_session_and_template_modes():
         except Exception:
             pass
 
+def test_4r_session_and_template_modes():
+    print("\n--- Test 5: 4R Landscape Layout & Session Pipeline ---")
+    from core.strip_stitcher import build_4r_layout
+    os.makedirs(TEMP_DIR, exist_ok=True)
+    os.makedirs(SAVED_4R_DIR, exist_ok=True)
+
+    dummy_photos = []
+    colors = [(200, 60, 60), (60, 180, 90), (60, 110, 210)]
+    for i in range(1, 4):
+        p = os.path.join(TEMP_DIR, f"test_e2e_4r_{i}.jpg")
+        img = Image.new("RGB", (1500, 1000), color=colors[i - 1])
+        img.save(p, "JPEG")
+        dummy_photos.append(p)
+
+    # 5A: Direct 4R build with opaque custom background template
+    opaque_tpl = os.path.join(TEMP_DIR, "test_opaque_4r_bg.jpg")
+    Image.new("RGB", (FOUR_R_WIDTH, FOUR_R_HEIGHT), color=(25, 35, 55)).save(opaque_tpl, "JPEG")
+    out_opaque = os.path.join(SAVED_4R_DIR, "test_4r_opaque.png")
+    build_4r_layout(
+        photo_sources=dummy_photos,
+        template_path=opaque_tpl,
+        output_filename="test_4r_opaque.png",
+        output_dir=SAVED_4R_DIR,
+    )
+    with Image.open(out_opaque) as im:
+        assert im.size == (FOUR_R_WIDTH, FOUR_R_HEIGHT), f"Expected 1800x1200, got {im.size}"
+        dpi = im.info.get("dpi")
+        assert dpi and round(dpi[0]) == 300 and round(dpi[1]) == 300, f"Expected 300 DPI, got {dpi}"
+        assert im.getpixel((160, 124))[:3][0] > 170, "Slot 1 photo should sit on top of opaque background"
+        assert im.getpixel((1500, 400))[:3][2] > 40, "Right branding area should preserve custom background"
+
+    # 5B: Session controller switched to 4R mode using default assets/template_4r.png
+    ctrl = BoothSessionController()
+    ctrl.set_layout_mode(LAYOUT_4R)
+    completed_4r = []
+    ctrl.stripCompleted.connect(lambda path: completed_4r.append(path))
+
+    for p in dummy_photos:
+        ctrl.add_photo(p)
+
+    start = time.time()
+    while not completed_4r and (time.time() - start < 25.0):
+        QApplication.processEvents()
+        time.sleep(0.1)
+
+    assert len(completed_4r) == 1, "4R output must be generated after 3 shots"
+    path_4r = completed_4r[0]
+    assert os.path.dirname(path_4r) == os.path.abspath(SAVED_4R_DIR), f"Expected save in saved_4r, got {path_4r}"
+    with Image.open(path_4r) as im:
+        assert im.size == (FOUR_R_WIDTH, FOUR_R_HEIGHT), f"Expected 1800x1200, got {im.size}"
+        print(f"  Generated 4R verified: {os.path.basename(path_4r)} size: {im.size}")
+
+    print("PASS: 4R automated session & custom template replacement verified.")
+
+    for p in dummy_photos + [opaque_tpl, out_opaque, path_4r]:
+        try:
+            if os.path.exists(p):
+                os.remove(p)
+        except Exception:
+            pass
+
 def test_full_app_instantiation():
     print("\n--- Test 3: Full UI App Instantiation & Layout Switching ---")
     from main import PhotoBoothStudioApp
@@ -159,11 +220,17 @@ def test_full_app_instantiation():
     window.tab_live.style_layout_mode.setCurrentText(LAYOUT_5R)
     assert window.tab_live.session_ctrl.layout_mode == LAYOUT_5R
     assert not window.tab_live.style_footer.isEnabled(), "Footer should be disabled on 5R in LiveBoothView"
+    window.tab_live.style_layout_mode.setCurrentText(LAYOUT_4R)
+    assert window.tab_live.session_ctrl.layout_mode == LAYOUT_4R
+    assert not window.tab_live.style_footer.isEnabled(), "Footer should be disabled on 4R in LiveBoothView"
 
     # Verify StripStudioView layout switch
     window.tab_studio.layout_dropdown.setCurrentText(LAYOUT_5R)
     assert window.tab_studio.active_layout == LAYOUT_5R
     assert not window.tab_studio.footer_input.isEnabled(), "Footer should be disabled on 5R in StripStudioView"
+    window.tab_studio.layout_dropdown.setCurrentText(LAYOUT_4R)
+    assert window.tab_studio.active_layout == LAYOUT_4R
+    assert not window.tab_studio.footer_input.isEnabled(), "Footer should be disabled on 4R in StripStudioView"
     assert window.tab_studio.slot_cards[0].slot_title == "SLOT 1 • TOP LARGE"
     assert window.tab_studio.slot_cards[1].slot_title == "SLOT 2 • BOTTOM-LEFT"
     assert window.tab_studio.slot_cards[2].slot_title == "SLOT 3 • BOTTOM-RIGHT"
@@ -184,6 +251,7 @@ def main():
     test_session_controller_3_shot_pipeline()
     test_full_app_instantiation()
     test_5r_session_and_template_modes()
+    test_4r_session_and_template_modes()
     print("\n==========================================")
     print("ALL TESTS PASSED SUCCESSFULLY!")
     print("==========================================")

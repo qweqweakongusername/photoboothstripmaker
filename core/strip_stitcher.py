@@ -17,6 +17,11 @@ from config.settings import (
     FIVE_R_PHOTO_SLOTS,
     DEFAULT_5R_TEMPLATE_PATH,
     SAVED_5R_DIR,
+    FOUR_R_WIDTH,
+    FOUR_R_HEIGHT,
+    FOUR_R_PHOTO_SLOTS,
+    DEFAULT_4R_TEMPLATE_PATH,
+    SAVED_4R_DIR,
 )
 from core.image_processor import (
     open_image_safely,
@@ -175,6 +180,35 @@ def build_5r_layout(
         output_filename=output_filename,
         output_dir=output_dir,
         default_output_dir=SAVED_5R_DIR,
+        dpi=(300, 300),
+    )
+
+def build_4r_layout(
+    photo_sources: List[Union[str, Image.Image]],
+    template_path: Optional[str] = None,
+    filter_name: str = "Original",
+    fit_mode: str = "Fit (Whole Image Visible)",
+    output_filename: Optional[str] = None,
+    output_dir: Optional[str] = None
+) -> Image.Image:
+    """
+    Builds a standalone 4R landscape layout (1800x1200 @ 300 DPI) from up to 3 photos.
+    Uses 3 strictly 3:2 slots (Top Large, Bottom-Left, Bottom-Right) and supports
+    both opaque background templates and transparent PNG overlays (e.g. assets/template_4r.png).
+    """
+    return _render_layout(
+        photo_sources=photo_sources,
+        slots=FOUR_R_PHOTO_SLOTS,
+        canvas_w=FOUR_R_WIDTH,
+        canvas_h=FOUR_R_HEIGHT,
+        template_path=template_path,
+        default_template_path=DEFAULT_4R_TEMPLATE_PATH,
+        filter_name=filter_name,
+        fit_mode=fit_mode,
+        footer_text=None,
+        output_filename=output_filename,
+        output_dir=output_dir,
+        default_output_dir=SAVED_4R_DIR,
         dpi=(300, 300),
     )
 
