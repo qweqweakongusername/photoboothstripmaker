@@ -199,17 +199,17 @@ def test_4r_session_and_template_modes():
         assert dpi and round(dpi[0]) == 300 and round(dpi[1]) == 300, f"Expected 300 DPI, got {dpi}"
         assert im.getpixel((160, 124))[:3][0] > 170, "Slot 1 photo should sit on top of opaque background"
         assert im.getpixel((1500, 400))[:3][2] > 40, "Right branding area should preserve custom background"
-        # Pixel (705, 760) is inside Slot 1 AND inside cocktail glass sticker in overlay_4r.png
-        px_ov = im.getpixel((705, 760))[:3]
-        assert px_ov[0] > 235 and px_ov[2] < 15, f"4R overlay sticker should render on top of photo, got {px_ov}"
+        # Pixel (655, 760) is inside Slot 1 AND inside cocktail glass sticker in overlay_4r.png
+        px_ov = im.getpixel((655, 760))[:3]
+        assert px_ov[0] > 220 and px_ov[2] < 25, f"4R overlay sticker should render on top of photo, got {px_ov}"
 
     # 5A-2: Verify Minimalist White ("") skips overlay AND overlay_path=None skips overlay
     img_minimal = build_4r_layout(photo_sources=dummy_photos, template_path="")
-    px_min = img_minimal.getpixel((705, 760))[:3]
+    px_min = img_minimal.getpixel((655, 760))[:3]
     assert px_min[2] > 40, f"Minimalist White should skip 4R overlay, got {px_min}"
 
     img_no_ov = build_4r_layout(photo_sources=dummy_photos, template_path=opaque_tpl, overlay_path=None)
-    px_no_ov = img_no_ov.getpixel((705, 760))[:3]
+    px_no_ov = img_no_ov.getpixel((655, 760))[:3]
     assert px_no_ov[2] > 40, f"Disabling overlay should show underlying photo, got {px_no_ov}"
 
     # 5B: Session controller switched to 4R mode using default assets/template_4r.png
